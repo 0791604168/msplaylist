@@ -1,13 +1,11 @@
 services:
   - type: web
     name: mixtape-api
-    runtime: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: python manage.py migrate && gunicorn config.wsgi:application
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /api/health/
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.11.9
       - key: DJANGO_DEBUG
         value: "false"
       - key: DJANGO_SECRET_KEY

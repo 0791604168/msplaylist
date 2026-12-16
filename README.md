@@ -1,6 +1,6 @@
 # Mixtape: playlist sharing
 
-A playlist-sharing app with a Django REST API, Supabase Auth/Postgres, and a static HTML/CSS/JavaScript frontend. The frontend is deployed on Netlify and the API on Render.
+A playlist-sharing app with a Django REST API, Supabase Auth/Postgres, and a static HTML/CSS/JavaScript frontend. The frontend is deployed on Vercel and the Dockerized API on Render.
 
 ## What works
 
@@ -109,15 +109,15 @@ Use a dedicated Supabase database login for `DATABASE_URL` that does **not** hav
 
 ### Phase 2 — Django on Render
 
-1. Push this project to a Git provider and create a Render **Blueprint** from `render.yaml` (or create a Python web service with the same commands).
-2. Set `DATABASE_URL`, `SUPABASE_URL`, `FRONTEND_ORIGINS`, and `SUPABASE_JWT_SECRET` if your Supabase project uses HS256. For asymmetric JWTs, set `SUPABASE_JWKS_URL` only if you use a non-default JWKS URL. Set `DJANGO_ALLOWED_HOSTS` to the Render API hostname.
-3. Deploy. The start command runs migrations before Gunicorn starts; verify `/api/health/` returns `{"status":"ok"}`.
+1. Push this project to a Git provider and create a Render **Blueprint** from `render.yaml`. The blueprint builds the root `Dockerfile`.
+2. Set `DATABASE_URL` to the Supabase PostgreSQL connection string, `SUPABASE_URL`, `FRONTEND_ORIGINS`, and `DJANGO_ALLOWED_HOSTS` to the Render API hostname. For legacy HS256 tokens, set `SUPABASE_JWT_SECRET`; asymmetric JWTs use the default Supabase JWKS endpoint unless `SUPABASE_JWKS_URL` is customized.
+3. Deploy. The container runs migrations before Gunicorn starts; verify `/api/health/` returns `{"status":"ok"}`.
 
-### Phase 3 — HTML/CSS/JS on Netlify
+### Phase 3 — HTML/CSS/JS on Vercel
 
-1. Import the same repository into Netlify. `netlify.toml` configures the `frontend` base directory and static build.
-2. Set these Netlify environment variables: `API_BASE_URL` (Render origin, no `/api` suffix), `SUPABASE_URL`, and `SUPABASE_ANON_KEY`. The build writes them to the generated `config.js`; never put server secrets there.
-3. After the first deploy, set Render's `FRONTEND_ORIGINS` to the exact Netlify origin and redeploy the API. Add the Netlify site URL to Supabase Auth's allowed redirect URLs.
+1. Import the same repository into Vercel and set the project **Root Directory** to `frontend`. `frontend/vercel.json` runs `node build.mjs` and publishes `dist`.
+2. Set these Vercel environment variables for Production (and Preview if desired): `API_BASE_URL` (Render origin, no `/api` suffix), `SUPABASE_URL`, and `SUPABASE_ANON_KEY`. The build writes them into the generated `config.js`; the anon key is public, but never put server secrets there.
+3. After the first deploy, set Render's `FRONTEND_ORIGINS` to the exact Vercel origin and redeploy the API. Add the Vercel site URL to Supabase Auth's allowed redirect URLs.
 4. Sign up two test accounts. Create a private playlist as the first user and open its URL as the second; the API must return `404` with a clear private-playlist message. Reorder tracks and confirm the screen updates only after the API accepts the new order.
 
 ## Partner exercise
