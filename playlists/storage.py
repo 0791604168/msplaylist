@@ -27,7 +27,7 @@ class StorageNotConfigured(APIException):
 def _storage_config():
     base_url = getattr(settings, "SUPABASE_URL", "").rstrip("/")
     service_key = getattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "")
-    bucket = getattr(settings, "SUPABASE_STORAGE_BUCKET", "mixtape-media")
+    bucket = getattr(settings, "SUPABASE_STORAGE_BUCKET", "playlist-media")
     if not base_url or not service_key:
         raise StorageNotConfigured()
     return base_url, service_key, bucket

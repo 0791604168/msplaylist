@@ -11,13 +11,13 @@ class SupabaseStorageTests(SimpleTestCase):
     @override_settings(
         SUPABASE_URL="https://project.supabase.co",
         SUPABASE_SERVICE_ROLE_KEY="server-only-key",
-        SUPABASE_STORAGE_BUCKET="mixtape-media",
+        SUPABASE_STORAGE_BUCKET="playlist-media",
     )
     @patch("playlists.storage.urlopen")
     def test_signed_url_uses_private_bucket_and_service_role(self, urlopen):
         response = urlopen.return_value.__enter__.return_value
         response.read.return_value = json.dumps(
-            {"signedURL": "/object/sign/mixtape-media/artwork/user/cover.png?token=x"}
+            {"signedURL": "/object/sign/playlist-media/artwork/user/cover.png?token=x"}
         ).encode()
 
         signed_url = storage.create_signed_url("artwork/user/cover.png")
@@ -26,12 +26,12 @@ class SupabaseStorageTests(SimpleTestCase):
         self.assertEqual(
             signed_url,
             "https://project.supabase.co/storage/v1/object/sign/"
-            "mixtape-media/artwork/user/cover.png?token=x",
+            "playlist-media/artwork/user/cover.png?token=x",
         )
         self.assertEqual(
             request.full_url,
             "https://project.supabase.co/storage/v1/object/sign/"
-            "mixtape-media/artwork/user/cover.png",
+            "playlist-media/artwork/user/cover.png",
         )
         self.assertEqual(request.headers["Authorization"], "Bearer server-only-key")
         self.assertEqual(request.headers["Apikey"], "server-only-key")
@@ -48,7 +48,7 @@ class SupabaseStorageTests(SimpleTestCase):
     @override_settings(
         SUPABASE_URL="https://project.supabase.co",
         SUPABASE_SERVICE_ROLE_KEY="server-only-key",
-        SUPABASE_STORAGE_BUCKET="mixtape-media",
+        SUPABASE_STORAGE_BUCKET="playlist-media",
     )
     @patch("playlists.storage.urlopen")
     def test_upload_and_delete_use_storage_object_endpoints(self, urlopen):
@@ -67,7 +67,7 @@ class SupabaseStorageTests(SimpleTestCase):
         self.assertEqual(
             upload_request.full_url,
             "https://project.supabase.co/storage/v1/object/"
-            "mixtape-media/audio/user/track.mp3",
+            "playlist-media/audio/user/track.mp3",
         )
         self.assertEqual(upload_request.data, b"sample audio")
         self.assertEqual(upload_request.headers["Content-type"], "audio/mpeg")
