@@ -20,5 +20,7 @@ services:
         value: mixtape-api
       - key: JWT_AUDIENCE
         value: mixtape-frontend
+      - key: JWT_ACCESS_TOKEN_LIFETIME_MINUTES
+        value: "1440"
       - key: FRONTEND_ORIGINS
         sync: false
