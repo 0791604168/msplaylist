@@ -7,7 +7,7 @@ A playlist-sharing app with a Django REST API, Supabase Auth/Postgres, and a sta
 - Supabase email/password sign-up and sign-in; Django verifies each Supabase access token.
 - Public playlists and the signed-in user's own private playlists; another user receives `404` for a private playlist.
 - Playlist and track create/read/update/delete API operations, zero-based track positions, and drag-to-reorder.
-- Follow/unfollow and a paginated most-followed endpoint.
+- Search playlists and tracks, follow/unfollow mixes, and browse a paginated most-followed list.
 - Django role checks (`authenticated` Supabase token, `user` app role), ownership checks, request validation, and Postgres row-level security.
 - Seven API tests, including signed-token authentication, private visibility, role rejection, invalid input, and reorder behavior.
 

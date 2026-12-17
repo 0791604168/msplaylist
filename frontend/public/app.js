@@ -21,6 +21,10 @@ const elements = {
   homeView: document.querySelector("#home-view"),
   detailView: document.querySelector("#detail-view"),
   analyticsView: document.querySelector("#analytics-view"),
+  searchForm: document.querySelector("#search-form"),
+  searchInput: document.querySelector("#playlist-search"),
+  clearSearch: document.querySelector("#clear-search"),
+  playlistCount: document.querySelector("#playlist-count"),
   playlistGrid: document.querySelector("#playlist-grid"),
   homeMessage: document.querySelector("#home-message"),
   pagination: document.querySelector("#pagination"),
@@ -37,6 +41,8 @@ const elements = {
 let isSignup = false;
 let currentPage = 1;
 let currentUser = null;
+let currentSearch = "";
+let playlistRequest = 0;
 
 function showNotice(element, message = "", kind = "") {
   element.textContent = message;
@@ -69,7 +75,7 @@ async function api(path, options = {}) {
   return body;
 }
 
-function playlistCard(playlist) {
+function playlistCard(playlist, noticeElement) {
   const card = document.createElement("article");
   card.className = "playlist-card";
   card.innerHTML = `
@@ -81,17 +87,35 @@ function playlistCard(playlist) {
     <div class="card-actions">
       <span class="badge">${playlist.is_public ? "PUBLIC" : "PRIVATE"}</span>
       ${playlist.is_public && playlist.owner_id !== currentUser.id
-        ? `<button class="text-button follow-button" data-id="${playlist.id}">Follow</button>`
+        ? `<button class="text-button follow-button" type="button" aria-pressed="${playlist.is_following}">${playlist.is_following ? "Following" : "＋ Follow"}</button>`
         : `<a class="text-button" href="#playlist/${playlist.id}">Open mix →</a>`}
     </div>`;
   card.querySelector(".follow-button")?.addEventListener("click", async (event) => {
-    event.preventDefault();
+    const button = event.currentTarget;
+    const shouldFollow = !playlist.is_following;
+    button.disabled = true;
     try {
-      await api(`/playlists/${playlist.id}/follow/`, { method: "POST" });
-      event.currentTarget.textContent = "Following";
-      event.currentTarget.disabled = true;
+      await api(`/playlists/${playlist.id}/follow/`, {
+        method: shouldFollow ? "POST" : "DELETE"
+      });
+      playlist.is_following = shouldFollow;
+      playlist.follower_count = Math.max(
+        0,
+        playlist.follower_count + (shouldFollow ? 1 : -1)
+      );
+      button.textContent = shouldFollow ? "Following" : "＋ Follow";
+      button.setAttribute("aria-pressed", String(shouldFollow));
+      card.querySelector(".card-meta").textContent =
+        `${playlist.track_count} tracks · ${playlist.follower_count} followers`;
+      showNotice(
+        noticeElement,
+        shouldFollow ? "Added to your followed mixes." : "Removed from your followed mixes.",
+        "success"
+      );
     } catch (error) {
-      showNotice(elements.homeMessage, error.message, "error");
+      showNotice(noticeElement, error.message, "error");
+    } finally {
+      button.disabled = false;
     }
   });
   return card;
@@ -103,7 +127,7 @@ function escapeHtml(value) {
   })[character]);
 }
 
-function renderCards(container, playlists, emptyMessage) {
+function renderCards(container, playlists, emptyMessage, noticeElement) {
   container.replaceChildren();
   if (!playlists.length) {
     const empty = document.createElement("div");
@@ -112,34 +136,55 @@ function renderCards(container, playlists, emptyMessage) {
     container.append(empty);
     return;
   }
-  playlists.forEach((playlist) => container.append(playlistCard(playlist)));
+  playlists.forEach((playlist) => container.append(playlistCard(playlist, noticeElement)));
 }
 
-async function loadPlaylists(page = 1) {
+async function loadPlaylists(page = 1, search = currentSearch) {
   currentPage = page;
+  currentSearch = search;
+  const request = ++playlistRequest;
+  elements.playlistGrid.setAttribute("aria-busy", "true");
   elements.playlistGrid.innerHTML = '<div class="empty-state">Loading playlists…</div>';
   showNotice(elements.homeMessage);
+  elements.playlistCount.textContent = "";
+  elements.clearSearch.hidden = !search;
   try {
-    const result = await api(`/playlists/?page=${page}`);
-    renderCards(elements.playlistGrid, result.results, "No playlists yet. Create the first one.");
+    const query = new URLSearchParams({ page: String(page) });
+    if (search) query.set("search", search);
+    const result = await api(`/playlists/?${query.toString()}`);
+    if (request !== playlistRequest) return;
+    renderCards(
+      elements.playlistGrid,
+      result.results,
+      search ? "No mixes match that search. Try another song or playlist name." : "No playlists yet. Create the first one.",
+      elements.homeMessage
+    );
+    elements.playlistCount.textContent = search
+      ? `${result.count} ${result.count === 1 ? "mix" : "mixes"} found for “${search}”`
+      : `${result.count} ${result.count === 1 ? "mix" : "mixes"} to explore`;
     elements.pagination.replaceChildren();
     if (result.previous) {
       const previous = document.createElement("button");
       previous.className = "button button-quiet";
       previous.textContent = "← Previous";
-      previous.addEventListener("click", () => loadPlaylists(page - 1));
+      previous.addEventListener("click", () => loadPlaylists(page - 1, currentSearch));
       elements.pagination.append(previous);
     }
     if (result.next) {
       const next = document.createElement("button");
       next.className = "button button-quiet";
       next.textContent = "Next →";
-      next.addEventListener("click", () => loadPlaylists(page + 1));
+      next.addEventListener("click", () => loadPlaylists(page + 1, currentSearch));
       elements.pagination.append(next);
     }
   } catch (error) {
+    if (request !== playlistRequest) return;
     elements.playlistGrid.replaceChildren();
     showNotice(elements.homeMessage, error.message, "error");
+  } finally {
+    if (request === playlistRequest) {
+      elements.playlistGrid.setAttribute("aria-busy", "false");
+    }
   }
 }
 
@@ -178,7 +223,10 @@ async function loadDetail(id) {
       <div><p class="eyebrow">${playlist.is_public ? "Public playlist" : "Private playlist"}</p>
       <h2>${escapeHtml(playlist.name)}</h2>
       <p class="detail-description">${tracks.length} tracks · ${playlist.follower_count} followers</p></div>
-      ${isOwner ? `<button class="button button-quiet toggle-visibility">${playlist.is_public ? "Make private" : "Make public"}</button>` : ""}`;
+      <div class="detail-actions">
+        ${isOwner ? `<button class="button button-quiet toggle-visibility">${playlist.is_public ? "Make private" : "Make public"}</button>` : ""}
+        ${playlist.is_public && !isOwner ? `<button class="button ${playlist.is_following ? "button-quiet" : "button-primary"} detail-follow" type="button" aria-pressed="${playlist.is_following}">${playlist.is_following ? "Following · Unfollow" : "＋ Follow mix"}</button>` : ""}
+      </div>`;
     header.querySelector(".toggle-visibility")?.addEventListener("click", async () => {
       try {
         await api(`/playlists/${id}/`, {
@@ -188,6 +236,20 @@ async function loadDetail(id) {
         await loadDetail(id);
       } catch (error) {
         showNotice(elements.detailContent.querySelector(".notice"), error.message, "error");
+      }
+    });
+    header.querySelector(".detail-follow")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api(`/playlists/${id}/follow/`, {
+          method: playlist.is_following ? "DELETE" : "POST"
+        });
+        await loadDetail(id);
+      } catch (error) {
+        showNotice(elements.detailContent.querySelector(".notice"), error.message, "error");
+      } finally {
+        button.disabled = false;
       }
     });
     elements.detailContent.append(header);
@@ -305,13 +367,22 @@ function setupReordering(list, playlistId) {
 }
 
 async function loadAnalytics() {
+  showNotice(elements.analyticsMessage);
   elements.analyticsGrid.innerHTML = '<div class="empty-state">Loading favorites…</div>';
+  elements.analyticsGrid.setAttribute("aria-busy", "true");
   try {
     const result = await api("/analytics/most-followed/");
-    renderCards(elements.analyticsGrid, result.results, "No followed playlists yet.");
+    renderCards(
+      elements.analyticsGrid,
+      result.results,
+      "No followed playlists yet.",
+      elements.analyticsMessage
+    );
   } catch (error) {
     elements.analyticsGrid.replaceChildren();
     showNotice(elements.analyticsMessage, error.message, "error");
+  } finally {
+    elements.analyticsGrid.setAttribute("aria-busy", "false");
   }
 }
 
@@ -398,6 +469,19 @@ elements.createForm.addEventListener("submit", async (event) => {
 });
 
 window.addEventListener("hashchange", renderRoute);
+
+elements.searchForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const search = elements.searchInput.value.trim();
+  loadPlaylists(1, search);
+});
+
+elements.clearSearch.addEventListener("click", () => {
+  elements.searchInput.value = "";
+  elements.clearSearch.hidden = true;
+  loadPlaylists(1, "");
+  elements.searchInput.focus();
+});
 
 if (!supabase || !apiBaseUrl) {
   showNotice(elements.authMessage, "Set Supabase and API settings in config.js before using the app.", "error");

@@ -17,8 +17,9 @@ class TrackSerializer(serializers.ModelSerializer):
 
 class PlaylistSerializer(serializers.ModelSerializer):
     tracks = TrackSerializer(many=True, read_only=True)
-    track_count = serializers.IntegerField(source="tracks.count", read_only=True)
-    follower_count = serializers.IntegerField(source="follows.count", read_only=True)
+    track_count = serializers.IntegerField(read_only=True, default=0)
+    follower_count = serializers.IntegerField(read_only=True, default=0)
+    is_following = serializers.BooleanField(read_only=True, default=False)
 
     class Meta:
         model = Playlist
@@ -31,6 +32,7 @@ class PlaylistSerializer(serializers.ModelSerializer):
             "tracks",
             "track_count",
             "follower_count",
+            "is_following",
         ]
         read_only_fields = ["id", "owner_id", "created_at"]
 

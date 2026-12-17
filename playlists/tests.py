@@ -5,7 +5,7 @@ import jwt
 from rest_framework.test import APIClient, APITestCase
 
 from .authentication import SupabaseUser
-from .models import Playlist, Track
+from .models import Playlist, PlaylistFollow, Track
 
 
 class PlaylistAPITests(APITestCase):
@@ -37,6 +37,67 @@ class PlaylistAPITests(APITestCase):
         response = self.client.get("/api/playlists/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["count"], 1)
+
+    def test_search_matches_playlist_names_and_track_titles(self):
+        playlist = Playlist.objects.create(
+            name="Late night", is_public=True, owner_id=self.other_id
+        )
+        Track.objects.create(
+            playlist=playlist,
+            title="Quiet morning",
+            url="https://example.com/quiet-morning",
+            position=0,
+        )
+
+        name_response = self.client.get("/api/playlists/?search=late")
+        track_response = self.client.get("/api/playlists/?search=quiet")
+
+        self.assertEqual(name_response.data["count"], 1)
+        self.assertEqual(str(name_response.data["results"][0]["id"]), str(playlist.id))
+        self.assertEqual(track_response.data["count"], 1)
+        self.assertEqual(str(track_response.data["results"][0]["id"]), str(playlist.id))
+
+    def test_search_does_not_expose_another_users_private_playlist(self):
+        Playlist.objects.create(
+            name="Private late night", is_public=False, owner_id=self.other_id
+        )
+
+        response = self.client.get("/api/playlists/?search=late")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 0)
+
+    def test_list_includes_personalized_follow_state_and_counts(self):
+        PlaylistFollow.objects.create(
+            playlist=self.playlist, user_id=self.owner_id
+        )
+
+        response = self.client.get("/api/playlists/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["results"][0]["is_following"])
+        self.assertEqual(response.data["results"][0]["follower_count"], 1)
+
+    def test_follow_and_unfollow_updates_playlist_state(self):
+        self.client.force_authenticate(
+            user=SupabaseUser(str(self.other_id), "user", {})
+        )
+
+        follow_response = self.client.post(
+            f"/api/playlists/{self.playlist.id}/follow/"
+        )
+        detail_response = self.client.get(f"/api/playlists/{self.playlist.id}/")
+        unfollow_response = self.client.delete(
+            f"/api/playlists/{self.playlist.id}/follow/"
+        )
+        updated_response = self.client.get(f"/api/playlists/{self.playlist.id}/")
+
+        self.assertEqual(follow_response.status_code, 201)
+        self.assertTrue(detail_response.data["is_following"])
+        self.assertEqual(detail_response.data["follower_count"], 1)
+        self.assertEqual(unfollow_response.status_code, 204)
+        self.assertFalse(updated_response.data["is_following"])
+        self.assertEqual(updated_response.data["follower_count"], 0)
 
     def test_create_rejects_missing_playlist_name(self):
         response = self.client.post(

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#111827">
+    <meta name="theme-color" content="#f3f1e9">
     <title>Mixtape — playlists made to share</title>
     <link rel="stylesheet" href="/styles.css">
   </head>
@@ -43,6 +43,7 @@
             <p class="eyebrow">A little soundtrack for everything</p>
             <h1>Find your next<br><span>repeat-worthy</span> mix.</h1>
             <p class="hero-copy">Made by people, for people. Discover a mood and pass it on.</p>
+            <a class="button button-primary hero-link" href="#home">Explore the collection <span aria-hidden="true">↓</span></a>
           </div>
           <div class="hero-art" aria-hidden="true">
             <div class="vinyl"><span></span></div>
@@ -52,9 +53,18 @@
 
         <section id="home-view" class="content-view">
           <div class="section-heading">
-            <div><p class="eyebrow">The collection</p><h2>Playlists</h2></div>
+            <div><p class="eyebrow">The collection</p><h2>Find your next favorite</h2></div>
             <button id="show-create" class="button button-primary">＋ Make a playlist</button>
           </div>
+          <form id="search-form" class="search-form" role="search">
+            <label class="search-field">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <span class="visually-hidden">Search playlists or songs</span>
+              <input id="playlist-search" type="search" maxlength="150" placeholder="Search playlists or songs">
+            </label>
+            <button class="button button-quiet" type="submit">Search</button>
+            <button id="clear-search" class="text-button" type="button" hidden>Clear</button>
+          </form>
           <form id="create-form" class="panel create-form" hidden>
             <h3>Start a new mix</h3>
             <label>Playlist name <input id="playlist-name" maxlength="150" required placeholder="Sunday morning, no skips"></label>
@@ -62,7 +72,11 @@
             <div class="form-actions"><button class="button button-primary" type="submit">Create playlist</button><button id="cancel-create" class="button button-quiet" type="button">Cancel</button></div>
           </form>
           <p id="home-message" class="notice" role="status" aria-live="polite"></p>
-          <div id="playlist-grid" class="playlist-grid" aria-live="polite"></div>
+          <div class="results-heading">
+            <p id="playlist-count" class="muted" aria-live="polite"></p>
+            <span class="results-note">A good mix is always one click away.</span>
+          </div>
+          <div id="playlist-grid" class="playlist-grid" aria-live="polite" aria-busy="false"></div>
           <div id="pagination" class="pagination"></div>
         </section>
 
@@ -72,7 +86,7 @@
         </section>
 
         <section id="analytics-view" class="content-view" hidden>
-          <div class="section-heading"><div><p class="eyebrow">Community favorites</p><h2>Most followed</h2></div></div>
+          <div class="section-heading"><div><p class="eyebrow">Community favorites</p><h2>Most followed</h2><p class="view-intro">The mixes people keep coming back to.</p></div></div>
           <p id="analytics-message" class="notice" role="status" aria-live="polite"></p>
           <div id="analytics-grid" class="playlist-grid"></div>
         </section>

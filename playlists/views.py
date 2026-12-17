@@ -1,5 +1,5 @@
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, status
 from rest_framework.exceptions import ValidationError
@@ -17,19 +17,32 @@ from .serializers import (
 )
 
 
+def playlist_queryset_for_user(user):
+    return Playlist.objects.annotate(
+        track_count=Count("tracks", distinct=True),
+        follower_count=Count("follows", distinct=True),
+        is_following=Exists(
+            PlaylistFollow.objects.filter(
+                playlist_id=OuterRef("pk"), user_id=user.id
+            )
+        ),
+    )
+
+
 class PlaylistListCreateView(generics.ListCreateAPIView):
     permission_classes = [IsPlaylistUser]
     pagination_class = PlaylistPagination
 
     def get_queryset(self):
-        return (
-            Playlist.objects.filter(
-                Q(is_public=True) | Q(owner_id=self.request.user.id)
-            )
-            .annotate(track_count=Count("tracks", distinct=True))
-            .annotate(follower_count=Count("follows", distinct=True))
-            .order_by("-created_at", "name", "id")
+        queryset = playlist_queryset_for_user(self.request.user).filter(
+            Q(is_public=True) | Q(owner_id=self.request.user.id)
         )
+        search = self.request.query_params.get("search", "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search) | Q(tracks__title__icontains=search)
+            ).distinct()
+        return queryset.order_by("-created_at", "name", "id")
 
     def get_serializer_class(self):
         return PlaylistCreateSerializer if self.request.method == "POST" else PlaylistSerializer
@@ -38,6 +51,7 @@ class PlaylistListCreateView(generics.ListCreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         playlist = serializer.save(owner_id=request.user.id)
+        playlist = playlist_queryset_for_user(request.user).get(pk=playlist.pk)
         return Response(
             PlaylistSerializer(playlist).data, status=status.HTTP_201_CREATED
         )
@@ -47,7 +61,7 @@ class PlaylistDetailView(APIView):
     permission_classes = [IsPlaylistUser]
 
     def get_playlist(self, request, playlist_id, owner_only=False):
-        queryset = Playlist.objects.all()
+        queryset = playlist_queryset_for_user(request.user)
         if owner_only:
             queryset = queryset.filter(owner_id=request.user.id)
         else:
@@ -66,7 +80,8 @@ class PlaylistDetailView(APIView):
             playlist, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
-        playlist = serializer.save()
+        serializer.save()
+        playlist = playlist_queryset_for_user(request.user).get(pk=playlist.pk)
         return Response(PlaylistSerializer(playlist).data)
 
     def delete(self, request, playlist_id):
@@ -79,7 +94,7 @@ class PlaylistTrackListCreateView(APIView):
     permission_classes = [IsPlaylistUser]
 
     def get_playlist(self, request, playlist_id, owner_only=False):
-        queryset = Playlist.objects.all()
+        queryset = playlist_queryset_for_user(request.user)
         if owner_only:
             queryset = queryset.filter(owner_id=request.user.id)
         else:
@@ -209,10 +224,7 @@ class MostFollowedPlaylistsView(generics.ListAPIView):
 
     def get_queryset(self):
         return (
-            Playlist.objects.filter(
-                Q(is_public=True) | Q(owner_id=self.request.user.id)
-            )
-            .annotate(track_count=Count("tracks", distinct=True))
-            .annotate(follower_count=Count("follows", distinct=True))
+            playlist_queryset_for_user(self.request.user)
+            .filter(Q(is_public=True) | Q(owner_id=self.request.user.id))
             .order_by("-follower_count", "name")
         )
