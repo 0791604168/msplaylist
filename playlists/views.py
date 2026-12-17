@@ -1,30 +1,41 @@
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, OuterRef, Q, Subquery
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import generics, serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import storage
 from .media import discard_uploaded_file, remove_replaced_file, upload_media_file
-from .models import AppUser, Playlist, PlaylistFollow, Track
+from .models import AppUser, Playlist, PlaylistFollow, Track, TrackPlay
 from .pagination import PlaylistPagination
 from .permissions import IsPlaylistUser
+from .playback import can_count_track_play
 from .serializers import (
     ArtworkUploadSerializer,
     PlaylistCreateSerializer,
     PlaylistSerializer,
     FollowResponseSerializer,
+    MostPlayedTrackSerializer,
     ReorderTracksSerializer,
+    TrackPlayResponseSerializer,
     TrackCreateSerializer,
     TrackSerializer,
 )
 
 
 def playlist_queryset_for_user(user):
-    return Playlist.objects.annotate(
+    return Playlist.objects.prefetch_related(
+        Prefetch(
+            "tracks",
+            queryset=Track.objects.annotate(play_count=Count("plays")).order_by(
+                "position"
+            ),
+        )
+    ).annotate(
         owner_avatar_path=Subquery(
             AppUser.objects.filter(id=OuterRef("owner_id")).values("avatar_path")[:1]
         ),
@@ -242,7 +253,7 @@ class PlaylistTrackListCreateView(APIView):
         playlist = self.get_playlist(request, playlist_id)
         return Response(
             TrackSerializer(
-                playlist.tracks.all(),
+                playlist.tracks.all().annotate(play_count=Count("plays")),
                 many=True,
                 context={"include_media_urls": True},
             ).data
@@ -281,7 +292,8 @@ class PlaylistTrackListCreateView(APIView):
             raise
         return Response(
             TrackSerializer(
-                track, context={"include_media_urls": True}
+                Track.objects.annotate(play_count=Count("plays")).get(pk=track.pk),
+                context={"include_media_urls": True},
             ).data,
             status=status.HTTP_201_CREATED,
         )
@@ -329,7 +341,8 @@ class TrackDetailView(APIView):
             remove_replaced_file(old_audio_path)
         return Response(
             TrackSerializer(
-                track, context={"include_media_urls": True}
+                Track.objects.annotate(play_count=Count("plays")).get(pk=track.pk),
+                context={"include_media_urls": True},
             ).data
         )
 
@@ -338,6 +351,32 @@ class TrackDetailView(APIView):
         storage.delete_files([track.audio_path])
         track.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(
+    summary="Record a track play after in-app playback",
+    request=None,
+    responses=TrackPlayResponseSerializer,
+)
+class TrackPlayView(APIView):
+    permission_classes = [IsPlaylistUser]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "track_play"
+
+    def post(self, request, track_id):
+        track = get_object_or_404(
+            Track.objects.filter(
+                Q(playlist__is_public=True) | Q(playlist__owner_id=request.user.id)
+            ),
+            id=track_id,
+        )
+        if not can_count_track_play(track):
+            raise ValidationError(
+                {"detail": "Play counts are available for uploaded or direct audio only."}
+            )
+        TrackPlay.objects.create(track=track)
+        play_count = TrackPlay.objects.filter(track_id=track.pk).count()
+        return Response({"play_count": play_count})
 
 
 @extend_schema(
@@ -385,7 +424,8 @@ class ReorderTracksView(APIView):
                 track = track_by_id[track_id]
                 track.position = index
                 track.save(update_fields=["position"])
-        return Response(TrackSerializer(playlist.tracks.all(), many=True).data)
+        tracks = playlist.tracks.annotate(play_count=Count("plays"))
+        return Response(TrackSerializer(tracks, many=True).data)
 
 
 @extend_schema_view(
@@ -436,3 +476,28 @@ class MostFollowedPlaylistsView(generics.ListAPIView):
             .filter(Q(is_public=True) | Q(owner_id=self.request.user.id))
             .order_by("-follower_count", "name")
         )
+
+
+@extend_schema(summary="List tracks ranked by in-app plays")
+class MostPlayedTracksView(generics.ListAPIView):
+    permission_classes = [IsPlaylistUser]
+    serializer_class = MostPlayedTrackSerializer
+    pagination_class = PlaylistPagination
+
+    def get_queryset(self):
+        return (
+            Track.objects.select_related("playlist")
+            .annotate(play_count=Count("plays"))
+            .filter(play_count__gt=0)
+            .filter(
+                Q(playlist__is_public=True)
+                | Q(playlist__owner_id=self.request.user.id)
+            )
+            .order_by("-play_count", "title", "id")
+        )
+
+    def get_serializer_context(self):
+        return {
+            **super().get_serializer_context(),
+            "include_media_urls": True,
+        }

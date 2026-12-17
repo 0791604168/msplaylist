@@ -24,6 +24,7 @@ const elements = {
   homeView: document.querySelector("#home-view"),
   detailView: document.querySelector("#detail-view"),
   analyticsView: document.querySelector("#analytics-view"),
+  mostPlayedView: document.querySelector("#most-played-view"),
   searchForm: document.querySelector("#search-form"),
   searchInput: document.querySelector("#playlist-search"),
   clearSearch: document.querySelector("#clear-search"),
@@ -38,7 +39,10 @@ const elements = {
   playlistPublic: document.querySelector("#playlist-public"),
   detailContent: document.querySelector("#detail-content"),
   analyticsGrid: document.querySelector("#analytics-grid"),
-  analyticsMessage: document.querySelector("#analytics-message")
+  analyticsMessage: document.querySelector("#analytics-message"),
+  mostPlayedList: document.querySelector("#most-played-list"),
+  mostPlayedMessage: document.querySelector("#most-played-message"),
+  mostPlayedPagination: document.querySelector("#most-played-pagination")
 };
 
 let isSignup = false;
@@ -46,6 +50,7 @@ let currentPage = 1;
 let currentUser = null;
 let currentSearch = "";
 let playlistRequest = 0;
+let mostPlayedPage = 1;
 
 function showNotice(element, message = "", kind = "") {
   element.textContent = message;
@@ -195,13 +200,31 @@ function makeTrackRow(track, index, isOwner) {
   row.className = "track-row";
   row.draggable = isOwner;
   row.dataset.id = track.id;
+  const audioSource = track.audio_url && track.can_count_plays
+    ? `<audio class="track-audio" controls preload="none" src="${escapeHtml(track.audio_url)}"></audio>`
+    : "";
+  const embed = track.playback_type === "audiomack" && track.embed_url
+    ? `<span class="provider-player-wrap"><iframe class="provider-player" src="${escapeHtml(track.embed_url)}" title="Play ${escapeHtml(track.title)} on Audiomack" loading="lazy" allow="autoplay; encrypted-media"></iframe><span class="playback-note">Audiomack playback is not included in Mixtape play counts.</span></span>`
+    : "";
+  const linkLabel = track.playback_type === "audiomack"
+    ? "Open on Audiomack ↗"
+    : track.url && track.playback_type === "external" && /(^|\.)boomplay\.com$/i.test(new URL(track.url).hostname)
+      ? "Open on Boomplay ↗"
+      : "Source ↗";
   row.innerHTML = `
     <span class="track-number">${String(index + 1).padStart(2, "0")}</span>
-    <span class="track-title">${escapeHtml(track.title)}</span>
-    ${track.audio_url ? `<audio class="track-audio" controls preload="none" src="${escapeHtml(track.audio_url)}"></audio>` : ""}
-    ${isOwner ? `<label class="track-audio-upload-button">${track.audio_url ? "Replace audio" : "Attach audio"}<input type="file" accept="audio/*"></label>` : ""}
-    ${track.url ? `<a class="track-link" href="${escapeHtml(track.url)}" target="_blank" rel="noopener noreferrer">${track.audio_url ? "Source ↗" : "Listen ↗"}</a>` : ""}
+    <span class="track-info">
+      <span class="track-title">${escapeHtml(track.title)}</span>
+      ${track.playlist_name ? `<a class="ranked-playlist" href="#playlist/${track.playlist_id}">${escapeHtml(track.playlist_name)}</a>` : ""}
+      <span class="track-play-count">${track.play_count || 0} plays</span>
+    </span>
+    ${audioSource}
+    ${embed}
+    ${isOwner ? `<label class="track-audio-upload-button">${track.playback_type === "upload" ? "Replace audio" : "Attach audio"}<input type="file" accept="audio/*"></label>` : ""}
+    ${track.url ? `<a class="track-link" href="${escapeHtml(track.url)}" target="_blank" rel="noopener noreferrer">${linkLabel}</a>` : ""}
     ${isOwner ? `<button class="text-button remove-track" type="button" aria-label="Remove ${escapeHtml(track.title)}">Remove</button>` : ""}`;
+  const audio = row.querySelector(".track-audio");
+  if (audio && track.can_count_plays) observeTrackPlay(audio, track, row);
   row.querySelector(".track-audio-upload-button input")?.addEventListener("change", async (event) => {
     const file = event.currentTarget.files[0];
     if (!file) return;
@@ -223,6 +246,49 @@ function makeTrackRow(track, index, isOwner) {
     }
   });
   return row;
+}
+
+function observeTrackPlay(audio, track, row) {
+  let listenedSeconds = 0;
+  let previousTime = audio.currentTime;
+  let previousWallTime = performance.now();
+  let counted = false;
+  const resetPlaybackPosition = () => {
+    previousTime = audio.currentTime;
+    previousWallTime = performance.now();
+  };
+  audio.addEventListener("play", resetPlaybackPosition);
+  audio.addEventListener("seeked", resetPlaybackPosition);
+  audio.addEventListener("ended", () => {
+    listenedSeconds = 0;
+    resetPlaybackPosition();
+    counted = false;
+  });
+  audio.addEventListener("timeupdate", async () => {
+    const currentTime = audio.currentTime;
+    const now = performance.now();
+    const advanced = currentTime - previousTime;
+    const elapsed = Math.max(0, (now - previousWallTime) / 1000);
+    previousTime = currentTime;
+    previousWallTime = now;
+    const expectedMaximum = Math.max(1.5, elapsed * audio.playbackRate * 1.5);
+    if (advanced > 0 && advanced <= expectedMaximum) listenedSeconds += advanced;
+    if (listenedSeconds < 30 || counted) return;
+    counted = true;
+    try {
+      const result = await api(`/tracks/${track.id}/play/`, { method: "POST" });
+      track.play_count = result.play_count;
+      row.querySelector(".track-play-count").textContent = `${result.play_count} plays`;
+    } catch (error) {
+      showNotice(
+        elements.detailContent.contains(row)
+          ? elements.detailContent.querySelector(".notice")
+          : elements.mostPlayedMessage,
+        error.message,
+        "error"
+      );
+    }
+  });
 }
 
 async function loadDetail(id) {
@@ -461,6 +527,47 @@ async function loadAnalytics() {
   }
 }
 
+async function loadMostPlayed(page = 1) {
+  mostPlayedPage = page;
+  elements.mostPlayedList.setAttribute("aria-busy", "true");
+  elements.mostPlayedList.replaceChildren();
+  elements.mostPlayedPagination.replaceChildren();
+  showNotice(elements.mostPlayedMessage);
+  try {
+    const result = await api(`/analytics/most-played/?page=${page}`);
+    if (!result.results.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty-state";
+      empty.textContent = "No counted plays yet. Listen to a track in this app for at least 30 seconds.";
+      elements.mostPlayedList.append(empty);
+      return;
+    }
+    result.results.forEach((track, index) => {
+      elements.mostPlayedList.append(
+        makeTrackRow(track, (page - 1) * 10 + index, false)
+      );
+    });
+    if (result.previous) {
+      const previous = document.createElement("button");
+      previous.className = "button button-quiet";
+      previous.textContent = "← Previous";
+      previous.addEventListener("click", () => loadMostPlayed(page - 1));
+      elements.mostPlayedPagination.append(previous);
+    }
+    if (result.next) {
+      const next = document.createElement("button");
+      next.className = "button button-quiet";
+      next.textContent = "Next →";
+      next.addEventListener("click", () => loadMostPlayed(page + 1));
+      elements.mostPlayedPagination.append(next);
+    }
+  } catch (error) {
+    showNotice(elements.mostPlayedMessage, error.message, "error");
+  } finally {
+    elements.mostPlayedList.setAttribute("aria-busy", "false");
+  }
+}
+
 function renderRoute() {
   const route = location.hash.slice(1) || "home";
   elements.navigation.querySelectorAll("a").forEach((link) => {
@@ -470,8 +577,10 @@ function renderRoute() {
   elements.homeView.hidden = route !== "home";
   elements.detailView.hidden = !route.startsWith("playlist/");
   elements.analyticsView.hidden = route !== "analytics";
+  elements.mostPlayedView.hidden = route !== "most-played";
   if (route === "home") loadPlaylists(currentPage);
   else if (route === "analytics") loadAnalytics();
+  else if (route === "most-played") loadMostPlayed(mostPlayedPage);
   else if (route.startsWith("playlist/")) loadDetail(route.split("/")[1]);
 }
 

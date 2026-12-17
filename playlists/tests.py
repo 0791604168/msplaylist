@@ -9,7 +9,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from django.contrib.auth.hashers import make_password
 
-from .models import AppUser, Playlist, PlaylistFollow, Track
+from .models import AppUser, Playlist, PlaylistFollow, Track, TrackPlay
 
 
 def image_upload(name):
@@ -235,6 +235,93 @@ class PlaylistAPITests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(Track.objects.count(), 0)
 
+    def test_play_count_is_recorded_only_for_direct_or_uploaded_audio(self):
+        direct_track = Track.objects.create(
+            playlist=self.playlist,
+            title="Direct audio",
+            url="https://cdn.example.com/music/song.mp3?download=1",
+            position=0,
+        )
+        audiomack_track = Track.objects.create(
+            playlist=self.playlist,
+            title="Audiomack",
+            url="https://audiomack.com/artist/song/example",
+            position=1,
+        )
+        tracks_response = self.client.get(
+            f"/api/playlists/{self.playlist.id}/tracks/"
+        )
+        self.client.force_authenticate(user=self.other)
+
+        counted = self.client.post(f"/api/tracks/{direct_track.id}/play/")
+        rejected = self.client.post(f"/api/tracks/{audiomack_track.id}/play/")
+
+        self.assertEqual(tracks_response.status_code, 200)
+        self.assertEqual(tracks_response.data[0]["playback_type"], "direct")
+        self.assertTrue(tracks_response.data[0]["can_count_plays"])
+        self.assertEqual(
+            tracks_response.data[1]["embed_url"],
+            "https://audiomack.com/embed/artist/song/example",
+        )
+        self.assertEqual(tracks_response.data[1]["playback_type"], "audiomack")
+        self.assertEqual(counted.status_code, 200)
+        self.assertEqual(counted.data, {"play_count": 1})
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(TrackPlay.objects.filter(track=direct_track).count(), 1)
+        self.assertEqual(TrackPlay.objects.filter(track=audiomack_track).count(), 0)
+
+    def test_play_count_hides_private_tracks_from_other_users(self):
+        private_playlist = Playlist.objects.create(
+            name="Private", is_public=False, owner_id=self.owner_id
+        )
+        track = Track.objects.create(
+            playlist=private_playlist,
+            title="Private track",
+            url="https://cdn.example.com/private.mp3",
+            position=0,
+        )
+        self.client.force_authenticate(user=self.other)
+
+        response = self.client.post(f"/api/tracks/{track.id}/play/")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(TrackPlay.objects.filter(track=track).count(), 0)
+
+    def test_most_played_ranks_visible_tracks_and_excludes_private_tracks(self):
+        top_track = Track.objects.create(
+            playlist=self.playlist,
+            title="Top",
+            url="https://cdn.example.com/top.mp3",
+            position=0,
+        )
+        second_track = Track.objects.create(
+            playlist=self.playlist,
+            title="Second",
+            url="https://cdn.example.com/second.mp3",
+            position=1,
+        )
+        private_playlist = Playlist.objects.create(
+            name="Private", is_public=False, owner_id=self.owner_id
+        )
+        private_track = Track.objects.create(
+            playlist=private_playlist,
+            title="Hidden",
+            url="https://cdn.example.com/hidden.mp3",
+            position=0,
+        )
+        for track in (top_track, top_track, second_track, private_track):
+            TrackPlay.objects.create(track=track)
+        self.client.force_authenticate(user=self.other)
+
+        response = self.client.get("/api/analytics/most-played/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [track["title"] for track in response.data["results"]],
+            ["Top", "Second"],
+        )
+        self.assertEqual(response.data["results"][0]["play_count"], 2)
+
     def test_account_avatar_upload_returns_signed_url(self):
         with (
             patch(
@@ -311,6 +398,8 @@ class PlaylistAPITests(APITestCase):
         self.assertIn("/api/auth/me/avatar/", schema["paths"])
         self.assertIn("/api/playlists/{playlist_id}/artwork/", schema["paths"])
         self.assertIn("/api/playlists/{playlist_id}/tracks/reorder/", schema["paths"])
+        self.assertIn("/api/tracks/{track_id}/play/", schema["paths"])
+        self.assertIn("/api/analytics/most-played/", schema["paths"])
         self.assertEqual(
             schema["components"]["securitySchemes"]["bearerAuth"],
             {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},

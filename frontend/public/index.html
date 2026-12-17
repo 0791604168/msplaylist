@@ -13,6 +13,7 @@
       <nav id="main-navigation" aria-label="Main navigation" hidden>
         <a href="#home">Discover</a>
         <a href="#analytics">Most followed</a>
+        <a href="#most-played">Most played</a>
       </nav>
       <div class="account">
         <span id="account-avatar" class="account-avatar" aria-hidden="true" hidden></span>
@@ -106,6 +107,15 @@
           <div class="section-heading"><div><p class="eyebrow">Community favorites</p><h2>Most followed</h2><p class="view-intro">The mixes people keep coming back to.</p></div></div>
           <p id="analytics-message" class="notice" role="status" aria-live="polite"></p>
           <div id="analytics-grid" class="playlist-grid"></div>
+        </section>
+
+        <section id="most-played-view" class="content-view" hidden>
+          <div class="section-heading">
+            <div><p class="eyebrow">On repeat</p><h2>Most played tracks</h2><p class="view-intro">Ranked after 30 seconds of in-app playback.</p></div>
+          </div>
+          <p id="most-played-message" class="notice" role="status" aria-live="polite"></p>
+          <ol id="most-played-list" class="track-list" aria-live="polite"></ol>
+          <div id="most-played-pagination" class="pagination"></div>
         </section>
       </section>
     </main>

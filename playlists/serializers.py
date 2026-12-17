@@ -2,6 +2,12 @@ from rest_framework import serializers
 
 from . import storage
 from .models import Playlist, Track
+from .playback import (
+    audiomack_embed_url,
+    can_count_track_play,
+    is_direct_audio_url,
+    track_playback_type,
+)
 from .uploads import ImageUploadField, validate_audio_file
 
 
@@ -28,6 +34,10 @@ class HealthSerializer(serializers.Serializer):
     status = serializers.CharField()
 
 
+class TrackPlayResponseSerializer(serializers.Serializer):
+    play_count = serializers.IntegerField()
+
+
 class ArtworkUploadSerializer(serializers.Serializer):
     artwork_file = ImageUploadField()
 
@@ -38,6 +48,10 @@ class AvatarUploadSerializer(serializers.Serializer):
 
 class TrackSerializer(serializers.ModelSerializer):
     audio_url = serializers.SerializerMethodField()
+    playback_type = serializers.SerializerMethodField()
+    embed_url = serializers.SerializerMethodField()
+    can_count_plays = serializers.SerializerMethodField()
+    play_count = serializers.IntegerField(read_only=True, default=0)
     audio_file = serializers.FileField(
         required=False,
         write_only=True,
@@ -52,17 +66,48 @@ class TrackSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Track
-        fields = ["id", "title", "url", "audio_url", "audio_file", "position"]
-        read_only_fields = ["id", "audio_url"]
+        fields = [
+            "id",
+            "title",
+            "url",
+            "audio_url",
+            "playback_type",
+            "embed_url",
+            "can_count_plays",
+            "play_count",
+            "audio_file",
+            "position",
+        ]
+        read_only_fields = [
+            "id",
+            "audio_url",
+            "playback_type",
+            "embed_url",
+            "can_count_plays",
+            "play_count",
+        ]
         extra_kwargs = {
             "title": {"max_length": 200},
             "position": {"min_value": 0},
         }
 
     def get_audio_url(self, track) -> str | None:
-        if not track.audio_path or not self.context.get("include_media_urls", True):
+        if not self.context.get("include_media_urls", True):
             return None
-        return storage.create_signed_url(track.audio_path)
+        if track.audio_path:
+            return storage.create_signed_url(track.audio_path)
+        return track.url if is_direct_audio_url(track.url) else None
+
+    def get_playback_type(self, track) -> str:
+        return track_playback_type(track)
+
+    def get_embed_url(self, track) -> str | None:
+        if not self.context.get("include_media_urls", True):
+            return None
+        return audiomack_embed_url(track.url)
+
+    def get_can_count_plays(self, track) -> bool:
+        return can_count_track_play(track)
 
     def validate(self, attrs):
         url = attrs.get("url", getattr(self.instance, "url", None))
@@ -152,3 +197,11 @@ class TrackCreateSerializer(serializers.ModelSerializer):
                 {"url": "Provide an external link or upload an audio file."}
             )
         return attrs
+
+
+class MostPlayedTrackSerializer(TrackSerializer):
+    playlist_id = serializers.UUIDField(read_only=True)
+    playlist_name = serializers.CharField(source="playlist.name", read_only=True)
+
+    class Meta(TrackSerializer.Meta):
+        fields = TrackSerializer.Meta.fields + ["playlist_id", "playlist_name"]

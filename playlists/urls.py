@@ -3,12 +3,14 @@ from django.urls import path
 from .views import (
     FollowPlaylistView,
     MostFollowedPlaylistsView,
+    MostPlayedTracksView,
     PlaylistArtworkView,
     PlaylistDetailView,
     PlaylistListCreateView,
     PlaylistTrackListCreateView,
     ReorderTracksView,
     TrackDetailView,
+    TrackPlayView,
 )
 from .auth_views import (
     CurrentUserAvatarView,
@@ -50,6 +52,11 @@ urlpatterns = [
     ),
     path("tracks/<uuid:track_id>/", TrackDetailView.as_view(), name="track-detail"),
     path(
+        "tracks/<uuid:track_id>/play/",
+        TrackPlayView.as_view(),
+        name="track-play",
+    ),
+    path(
         "playlists/<uuid:playlist_id>/follow/",
         FollowPlaylistView.as_view(),
         name="playlist-follow",
@@ -58,5 +65,10 @@ urlpatterns = [
         "analytics/most-followed/",
         MostFollowedPlaylistsView.as_view(),
         name="most-followed-playlists",
+    ),
+    path(
+        "analytics/most-played/",
+        MostPlayedTracksView.as_view(),
+        name="most-played-tracks",
     ),
 ]

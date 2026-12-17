@@ -9,6 +9,7 @@ A playlist-sharing app with a static HTML/CSS/JavaScript frontend, a Django REST
 - Playlist artwork, audio uploads and external track links, and account avatars stored in private Supabase Storage with access-checked signed URLs.
 - Playlist and track create/read/update/delete API operations, zero-based track positions, and drag-to-reorder.
 - Search playlists and tracks, follow/unfollow mixes, and browse a paginated most-followed list.
+- Play uploaded and direct audio links in the app, embed supported Audiomack tracks, and rank in-app plays after 30 seconds of actual playback.
 - Django role checks, ownership checks, request validation, and PostgreSQL row-level security.
 - API tests cover registration, login, signed-token authentication, private visibility, role rejection, invalid input, and reorder behavior.
 
@@ -82,6 +83,7 @@ $env:PLAYLIST_ID = "PASTE_PLAYLIST_UUID"
 curl.exe -i -X POST "$env:API/api/playlists/$env:PLAYLIST_ID/tracks/" -H "Authorization: Bearer $env:TOKEN" -H "Content-Type: application/json" -d '{"title":"First song","url":"https://example.com/first-song"}'
 curl.exe -i -X PATCH "$env:API/api/playlists/$env:PLAYLIST_ID/tracks/reorder/" -H "Authorization: Bearer $env:TOKEN" -H "Content-Type: application/json" -d '{"track_ids":["TRACK_UUID_1","TRACK_UUID_2"]}'
 curl.exe -i "$env:API/api/analytics/most-followed/" -H "Authorization: Bearer $env:TOKEN"
+curl.exe -i "$env:API/api/analytics/most-played/" -H "Authorization: Bearer $env:TOKEN"
 ```
 
 The reorder request must include every track UUID in the playlist exactly once. `curl.exe -i` prints the status line so you can verify success (`200`), invalid input (`400`), missing/private (`404`), and wrong role (`403`).
@@ -101,13 +103,17 @@ The reorder request must include every track UUID in the playlist exactly once. 
 | GET, POST | `/api/playlists/{id}/tracks/` | List or add tracks |
 | PATCH | `/api/playlists/{id}/tracks/reorder/` | Set order with `{"track_ids":["uuid", "..."]}` |
 | PATCH, DELETE | `/api/tracks/{id}/` | Update or remove an owned track |
+| POST | `/api/tracks/{id}/play/` | Record an authenticated play after 30 seconds of in-app audio playback |
 | POST, DELETE | `/api/playlists/{id}/follow/` | Follow or unfollow a public playlist |
 | GET | `/api/analytics/most-followed/` | Paginated most-followed visible playlists |
+| GET | `/api/analytics/most-played/` | Paginated most-played tracks in visible playlists |
 | GET | `/api/health/` | Render health check |
 
 List responses use the standard paginated shape (`count`, `next`, `previous`, `results`). Track positions start at `0`. Bad input returns `400`; missing or inaccessible records return `404`; an authenticated account with a non-`user` app role receives `403`.
 
 Playlist artwork and account avatars accept image uploads up to 5 MB; track audio accepts MP3, M4A, AAC, OGG, WAV, or WebM up to 25 MB. Track uploads can coexist with external links. Playlist artwork/audio follow playlist visibility and ownership; signed-in users can see account avatars. Supabase Storage objects remain private and signed URLs expire after one hour. Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET` in the backend environment; never put the service-role key in the frontend.
+
+Uploaded audio and direct links ending in a supported audio extension play with the app's audio player. Supported Audiomack song links use the provider's embed; Boomplay and other unsupported links open externally. Provider embeds cannot reliably report listening progress to this app, so only uploaded/direct audio is ranked, once per listening session after 30 seconds of advancing playback. Plays are stored without listener identities.
 
 ## PostgreSQL row-level security
 

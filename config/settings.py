@@ -85,6 +85,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "playlists.pagination.PlaylistPagination",
     "PAGE_SIZE": 10,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_THROTTLE_RATES": {"track_play": "120/hour"},
 }
 
 SPECTACULAR_SETTINGS = {
