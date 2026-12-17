@@ -1,6 +1,6 @@
 # Mixtape: playlist sharing
 
-A playlist-sharing app with a static HTML/CSS/JavaScript frontend, a Django REST API, and PostgreSQL. Django owns account registration, password verification, JWT issuance/verification, and all database access. The frontend communicates only with the Django API. The frontend can be deployed on Vercel and the API on Render.
+A playlist-sharing app with a static HTML/CSS/JavaScript frontend, a Django REST API, and Supabase-hosted PostgreSQL. Django owns account registration, password verification, JWT issuance/verification, and all database access. The frontend communicates only with the Django API. The frontend is deployed on Vercel and the API on Render.
 
 ## What works
 
@@ -13,7 +13,7 @@ A playlist-sharing app with a static HTML/CSS/JavaScript frontend, a Django REST
 
 ## Run locally
 
-Requirements: Python 3.11+, Node.js 20.6+, and PostgreSQL 17+. SQLite can be used temporarily for API-only tests.
+Requirements: Python 3.11+, Node.js 20.6+, and PostgreSQL 17+ (local PostgreSQL for development, Supabase PostgreSQL for deployment). SQLite can be used temporarily for API-only tests.
 
 1. In PowerShell, from the project root:
 
@@ -61,7 +61,7 @@ Requirements: Python 3.11+, Node.js 20.6+, and PostgreSQL 17+. SQLite can be use
    Visit `http://127.0.0.1:8001`. `frontend\.env.local` is ignored by Git; it must contain only `API_BASE_URL`, never a database credential or JWT signing key.
 5. Run the tests with `python manage.py test`.
 
-The API is rooted at `/api/`. Register at `POST /api/auth/register/` or sign in at `POST /api/auth/login/`; both return a Django-signed access token. Authenticated requests send `Authorization: Bearer <access_token>`. Tokens expire after the configured `JWT_ACCESS_TOKEN_LIFETIME_MINUTES` (24 hours by default).
+The API is rooted at `/api/`. Open the interactive Swagger UI at `http://127.0.0.1:8000/api/docs/`; the OpenAPI schema is at `/api/schema/` and ReDoc at `/api/redoc/`. Register at `POST /api/auth/register/` or sign in at `POST /api/auth/login/`; both return a Django-signed access token. Use **Authorize** in Swagger or send `Authorization: Bearer <access_token>` from the frontend. Tokens expire after the configured `JWT_ACCESS_TOKEN_LIFETIME_MINUTES` (24 hours by default).
 
 ### Curl walkthrough (PowerShell)
 
@@ -87,6 +87,9 @@ The reorder request must include every track UUID in the playlist exactly once. 
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/api/docs/` | Interactive Swagger UI |
+| GET | `/api/schema/` | OpenAPI schema |
+| GET | `/api/redoc/` | ReDoc API documentation |
 | POST | `/api/auth/register/` | Create an account and return a JWT |
 | POST | `/api/auth/login/` | Verify credentials and return a JWT |
 | GET | `/api/auth/me/` | Return the authenticated account |
@@ -109,16 +112,17 @@ Use a dedicated PostgreSQL login for `DATABASE_URL` that does **not** have `BYPA
 
 ## Deploy in phases
 
-### Phase 1 — Django API and database
+### Phase 1 — Supabase PostgreSQL and Django API on Render
 
-1. Push this project to a Git provider and create a Render **Blueprint** from `render.yaml`. The blueprint builds the root `Dockerfile`.
-2. Set `DATABASE_URL` to your PostgreSQL connection string, `FRONTEND_ORIGINS`, and `DJANGO_ALLOWED_HOSTS` to the API hostname. Configure `DJANGO_SECRET_KEY` and a separate strong `JWT_SECRET_KEY` as backend-only secrets. The Blueprint generates these keys when creating the service.
-3. Deploy. The container runs migrations before Gunicorn starts; verify `/api/health/` returns `{"status":"ok"}`.
+1. Create a Supabase project and use its PostgreSQL connection string as the Render `DATABASE_URL`. Keep this URL private; it is a backend setting only.
+2. Push this project to a Git provider and create a Render **Blueprint** from `render.yaml`. The blueprint builds the root `Dockerfile`.
+3. Set `FRONTEND_ORIGINS` and `DJANGO_ALLOWED_HOSTS` to the Vercel and Render origins respectively. Configure `DJANGO_SECRET_KEY` and a separate strong `JWT_SECRET_KEY` as backend-only secrets. The Blueprint generates these keys when creating the service.
+4. Deploy. The container runs migrations before Gunicorn starts; verify `/api/health/` returns `{"status":"ok"}`.
 
 ### Phase 2 — HTML/CSS/JS on Vercel
 
 1. Import the same repository into Vercel and set the project **Root Directory** to `frontend`. `frontend/vercel.json` runs `node build.mjs` and publishes `dist`; no frontend package installation is required.
-2. Set the single Vercel environment variable `API_BASE_URL` to the Django API origin (no `/api` suffix). No database, password, or JWT secret belongs in Vercel.
+2. The frontend build defaults to `https://mixtape-api.onrender.com`, matching the Render Blueprint service name. If your Render API uses another origin, optionally set the single Vercel environment variable `API_BASE_URL` to that origin (no `/api` suffix). No Supabase credentials, database URL, password, or JWT secret belongs in Vercel.
 3. After the first deploy, set Render's `FRONTEND_ORIGINS` to the exact Vercel origin and redeploy the API.
 4. Register two test accounts. Create a private playlist as the first user and open its URL as the second; the API must return `404` with a clear private-playlist message. Reorder tracks and confirm the screen updates only after the API accepts the new order.
 

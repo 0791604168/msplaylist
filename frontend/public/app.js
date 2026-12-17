@@ -1,10 +1,7 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
 const config = window.APP_CONFIG || {};
 const apiBaseUrl = (config.apiBaseUrl || "").replace(/\/$/, "");
-const supabase = config.supabaseUrl && config.supabaseAnonKey
-  ? createClient(config.supabaseUrl, config.supabaseAnonKey)
-  : null;
+const tokenStorageKey = "mixtape.accessToken";
+let accessToken = localStorage.getItem(tokenStorageKey);
 
 const elements = {
   authPanel: document.querySelector("#auth-panel"),
@@ -49,19 +46,14 @@ function showNotice(element, message = "", kind = "") {
   element.className = `notice ${kind}`.trim();
 }
 
-async function getAccessToken() {
-  const { data: { session } } = await supabase.auth.getSession();
-  return session?.access_token || null;
-}
-
 async function api(path, options = {}) {
-  const token = await getAccessToken();
+  const { authenticated = true, ...requestOptions } = options;
   const response = await fetch(`${apiBaseUrl}/api${path}`, {
-    ...options,
+    ...requestOptions,
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers
+      ...(authenticated && accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...requestOptions.headers
     }
   });
   if (response.status === 204) return null;
@@ -396,13 +388,13 @@ function renderRoute() {
   else if (route.startsWith("playlist/")) loadDetail(route.split("/")[1]);
 }
 
-function setAuthenticated(session) {
-  currentUser = session?.user || null;
-  elements.authPanel.hidden = Boolean(session);
-  elements.appPanel.hidden = !session;
-  elements.signout.hidden = !session;
-  elements.accountLabel.textContent = session?.user?.email || "Signed out";
-  if (session) renderRoute();
+function setAuthenticated(user) {
+  currentUser = user;
+  elements.authPanel.hidden = Boolean(user);
+  elements.appPanel.hidden = !user;
+  elements.signout.hidden = !user;
+  elements.accountLabel.textContent = user?.email || "Signed out";
+  if (user) renderRoute();
 }
 
 elements.authMode.addEventListener("click", () => {
@@ -416,33 +408,28 @@ elements.authMode.addEventListener("click", () => {
 
 elements.authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!supabase) {
-    showNotice(elements.authMessage, "Add your Supabase URL and anon key to frontend/public/config.js.", "error");
-    return;
-  }
   showNotice(elements.authMessage, isSignup ? "Creating your account…" : "Signing in…");
-  const credentials = {
-    email: elements.authEmail.value,
-    password: elements.authPassword.value
-  };
-  const result = isSignup
-    ? await supabase.auth.signUp(credentials)
-    : await supabase.auth.signInWithPassword(credentials);
-  if (result.error) {
-    showNotice(elements.authMessage, result.error.message, "error");
-    return;
+  try {
+    const result = await api(isSignup ? "/auth/register/" : "/auth/login/", {
+      method: "POST",
+      authenticated: false,
+      body: JSON.stringify({
+        email: elements.authEmail.value,
+        password: elements.authPassword.value
+      })
+    });
+    accessToken = result.access_token;
+    localStorage.setItem(tokenStorageKey, accessToken);
+    setAuthenticated(result.user);
+  } catch (error) {
+    showNotice(elements.authMessage, error.message, "error");
   }
-  if (isSignup && !result.data.session) {
-    showNotice(elements.authMessage, "Check your email to confirm your account, then sign in.", "success");
-    return;
-  }
-  setAuthenticated(result.data.session);
 });
 
-elements.signout.addEventListener("click", async () => {
-  const { error } = await supabase.auth.signOut();
-  if (error) showNotice(elements.homeMessage, error.message, "error");
-  else setAuthenticated(null);
+elements.signout.addEventListener("click", () => {
+  accessToken = null;
+  localStorage.removeItem(tokenStorageKey);
+  setAuthenticated(null);
 });
 
 elements.showCreate.addEventListener("click", () => {
@@ -483,11 +470,23 @@ elements.clearSearch.addEventListener("click", () => {
   elements.searchInput.focus();
 });
 
-if (!supabase || !apiBaseUrl) {
-  showNotice(elements.authMessage, "Set Supabase and API settings in config.js before using the app.", "error");
+if (!apiBaseUrl) {
+  showNotice(elements.authMessage, "Set API_BASE_URL in frontend/.env.local, then rebuild the frontend.", "error");
   elements.accountLabel.textContent = "Setup required";
   elements.authPanel.hidden = false;
 } else {
-  supabase.auth.getSession().then(({ data: { session } }) => setAuthenticated(session));
-  supabase.auth.onAuthStateChange((_event, session) => setAuthenticated(session));
+  if (accessToken) {
+    api("/auth/me/").then(setAuthenticated).catch((error) => {
+      accessToken = null;
+      localStorage.removeItem(tokenStorageKey);
+      setAuthenticated(null);
+      showNotice(
+        elements.authMessage,
+        error.status === 401 ? "Your session expired. Please sign in again." : error.message,
+        "error"
+      );
+    });
+  } else {
+    setAuthenticated(null);
+  }
 }

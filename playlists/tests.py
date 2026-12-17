@@ -1,32 +1,38 @@
-import uuid
 from time import time
 
 import jwt
 from rest_framework.test import APIClient, APITestCase
 
-from .authentication import SupabaseUser
-from .models import Playlist, PlaylistFollow, Track
+from django.contrib.auth.hashers import make_password
+
+from .models import AppUser, Playlist, PlaylistFollow, Track
 
 
 class PlaylistAPITests(APITestCase):
     def setUp(self):
-        self.owner_id = uuid.uuid4()
-        self.other_id = uuid.uuid4()
+        self.owner = AppUser.objects.create(
+            email="owner@example.com",
+            password_hash=make_password("owner-password"),
+        )
+        self.owner_id = self.owner.id
+        self.other = AppUser.objects.create(
+            email="other@example.com",
+            password_hash=make_password("other-password"),
+        )
+        self.other_id = self.other.id
         self.playlist = Playlist.objects.create(
             name="Public mix", is_public=True, owner_id=self.owner_id
         )
-        self.client.force_authenticate(
-            user=SupabaseUser(str(self.owner_id), "user", {})
-        )
+        self.client.force_authenticate(user=self.owner)
 
-    def make_token(self, role="user", secret="test-signing-key-at-least-32-bytes"):
+    def make_token(self, role="user", user_id=None, secret="test-signing-key-at-least-32-bytes"):
         return jwt.encode(
             {
-                "sub": str(self.owner_id),
-                "role": "authenticated",
-                "app_metadata": {"role": role},
-                "aud": "authenticated",
-                "iss": "https://project.supabase.co/auth/v1",
+                "sub": str(user_id or self.owner_id),
+                "role": role,
+                "aud": "mixtape-frontend",
+                "iss": "mixtape-api",
+                "iat": int(time()),
                 "exp": int(time()) + 60,
             },
             secret,
@@ -79,9 +85,7 @@ class PlaylistAPITests(APITestCase):
         self.assertEqual(response.data["results"][0]["follower_count"], 1)
 
     def test_follow_and_unfollow_updates_playlist_state(self):
-        self.client.force_authenticate(
-            user=SupabaseUser(str(self.other_id), "user", {})
-        )
+        self.client.force_authenticate(user=self.other)
 
         follow_response = self.client.post(
             f"/api/playlists/{self.playlist.id}/follow/"
@@ -110,17 +114,14 @@ class PlaylistAPITests(APITestCase):
         private_playlist = Playlist.objects.create(
             name="Secret mix", is_public=False, owner_id=self.owner_id
         )
-        self.client.force_authenticate(
-            user=SupabaseUser(str(self.other_id), "user", {})
-        )
+        self.client.force_authenticate(user=self.other)
         response = self.client.get(f"/api/playlists/{private_playlist.id}/")
         self.assertEqual(response.status_code, 404)
 
     def test_wrong_role_is_denied(self):
         client = APIClient()
         with self.settings(
-            SUPABASE_JWT_SECRET="test-signing-key-at-least-32-bytes",
-            SUPABASE_JWT_ISSUER="https://project.supabase.co/auth/v1",
+            JWT_SECRET_KEY="test-signing-key-at-least-32-bytes",
         ):
             client.credentials(
                 HTTP_AUTHORIZATION=f"Bearer {self.make_token(role='admin')}"
@@ -128,15 +129,86 @@ class PlaylistAPITests(APITestCase):
             response = client.get("/api/playlists/")
         self.assertEqual(response.status_code, 403)
 
-    def test_signed_supabase_token_authenticates(self):
+    def test_signed_backend_token_authenticates(self):
         client = APIClient()
         with self.settings(
-            SUPABASE_JWT_SECRET="test-signing-key-at-least-32-bytes",
-            SUPABASE_JWT_ISSUER="https://project.supabase.co/auth/v1",
+            JWT_SECRET_KEY="test-signing-key-at-least-32-bytes",
         ):
             client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.make_token()}")
             response = client.get("/api/playlists/")
         self.assertEqual(response.status_code, 200)
+
+    def test_register_creates_account_and_returns_jwt(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            {"email": "new@example.com", "password": "a-strong-password"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["user"]["email"], "new@example.com")
+        self.assertTrue(response.data["access_token"])
+        self.assertTrue(
+            AppUser.objects.filter(email="new@example.com").exists()
+        )
+
+    def test_register_rejects_short_password(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            {"email": "new@example.com", "password": "short"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(AppUser.objects.filter(email="new@example.com").exists())
+
+    def test_login_returns_jwt_for_valid_credentials(self):
+        response = self.client.post(
+            "/api/auth/login/",
+            {"email": self.owner.email, "password": "owner-password"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["user"]["id"], str(self.owner.id))
+        self.assertTrue(response.data["access_token"])
+        client = APIClient()
+        client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {response.data['access_token']}"
+        )
+        current_user = client.get("/api/auth/me/")
+        self.assertEqual(current_user.status_code, 200)
+        self.assertEqual(current_user.data["id"], str(self.owner.id))
+
+    def test_login_rejects_invalid_password(self):
+        response = self.client.post(
+            "/api/auth/login/",
+            {"email": self.owner.email, "password": "wrong-password"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_openapi_schema_documents_frontend_api_and_jwt_auth(self):
+        response = self.client.get("/api/schema/")
+
+        self.assertEqual(response.status_code, 200)
+        schema = response.data
+        self.assertIn("/api/auth/login/", schema["paths"])
+        self.assertIn("/api/playlists/{playlist_id}/tracks/reorder/", schema["paths"])
+        self.assertEqual(
+            schema["components"]["securitySchemes"]["bearerAuth"],
+            {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+        )
+        self.assertTrue(
+            schema["paths"]["/api/playlists/"]["get"]["security"]
+        )
+        self.assertEqual(
+            schema["paths"]["/api/auth/login/"]["post"].get("security", []),
+            [],
+        )
+
+    def test_swagger_ui_is_available(self):
+        response = self.client.get("/api/docs/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "SwaggerUIBundle")
 
     def test_reorder_updates_track_positions(self):
         first = Track.objects.create(

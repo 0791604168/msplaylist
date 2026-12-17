@@ -14,11 +14,11 @@ services:
         value: mixtape-api.onrender.com
       - key: DATABASE_URL
         sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_JWT_AUDIENCE
-        value: authenticated
-      - key: SUPABASE_JWT_SECRET
-        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: JWT_ISSUER
+        value: mixtape-api
+      - key: JWT_AUDIENCE
+        value: mixtape-frontend
       - key: FRONTEND_ORIGINS
         sync: false

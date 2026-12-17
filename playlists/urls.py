@@ -9,9 +9,13 @@ from .views import (
     ReorderTracksView,
     TrackDetailView,
 )
+from .auth_views import CurrentUserView, LoginView, RegisterView
 
 
 urlpatterns = [
+    path("auth/register/", RegisterView.as_view(), name="auth-register"),
+    path("auth/login/", LoginView.as_view(), name="auth-login"),
+    path("auth/me/", CurrentUserView.as_view(), name="auth-me"),
     path("playlists/", PlaylistListCreateView.as_view(), name="playlist-list"),
     path(
         "playlists/<uuid:playlist_id>/",

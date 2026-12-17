@@ -3,6 +3,28 @@ from rest_framework import serializers
 from .models import Playlist, Track
 
 
+class AccountSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    email = serializers.EmailField()
+
+
+class AuthTokenSerializer(serializers.Serializer):
+    access_token = serializers.CharField()
+    user = AccountSerializer()
+
+
+class FollowResponseSerializer(serializers.Serializer):
+    following = serializers.BooleanField()
+
+
+class ReorderTracksSerializer(serializers.Serializer):
+    track_ids = serializers.ListField(child=serializers.UUIDField())
+
+
+class HealthSerializer(serializers.Serializer):
+    status = serializers.CharField()
+
+
 class TrackSerializer(serializers.ModelSerializer):
     class Meta:
         model = Track

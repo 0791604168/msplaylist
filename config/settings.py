@@ -21,14 +21,24 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",
     "rest_framework",
+    "drf_spectacular",
     "corsheaders",
-    "playlists",
+    "playlists.apps.PlaylistsConfig",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "playlists.middleware.DatabaseClaimsMiddleware",
+]
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {"context_processors": []},
+    }
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -49,16 +59,11 @@ USE_TZ = True
 TIME_ZONE = "UTC"
 LANGUAGE_CODE = "en-us"
 
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
-SUPABASE_JWKS_URL = os.getenv(
-    "SUPABASE_JWKS_URL",
-    f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json" if SUPABASE_URL else "",
-)
-SUPABASE_JWT_AUDIENCE = os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated")
-SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
-SUPABASE_JWT_ISSUER = os.getenv(
-    "SUPABASE_JWT_ISSUER",
-    f"{SUPABASE_URL}/auth/v1" if SUPABASE_URL else "",
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", SECRET_KEY)
+JWT_ISSUER = os.getenv("JWT_ISSUER", "mixtape-api")
+JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "mixtape-frontend")
+JWT_ACCESS_TOKEN_LIFETIME_MINUTES = int(
+    os.getenv("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", "1440")
 )
 
 CORS_ALLOWED_ORIGINS = env_list(
@@ -67,8 +72,9 @@ CORS_ALLOWED_ORIGINS = env_list(
 CORS_ALLOW_HEADERS = ["authorization", "content-type"]
 
 REST_FRAMEWORK = {
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "playlists.authentication.SupabaseJWTAuthentication",
+        "playlists.authentication.JWTAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
@@ -76,4 +82,14 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "playlists.pagination.PlaylistPagination",
     "PAGE_SIZE": 10,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Mixtape API",
+    "DESCRIPTION": (
+        "Django API for account authentication and playlist sharing. "
+        "Authenticate protected endpoints with a Django-issued Bearer JWT."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
 }

@@ -1,6 +1,7 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import generics, serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
@@ -12,6 +13,8 @@ from .permissions import IsPlaylistUser
 from .serializers import (
     PlaylistCreateSerializer,
     PlaylistSerializer,
+    FollowResponseSerializer,
+    ReorderTracksSerializer,
     TrackCreateSerializer,
     TrackSerializer,
 )
@@ -29,6 +32,17 @@ def playlist_queryset_for_user(user):
     )
 
 
+@extend_schema_view(
+    get=extend_schema(
+        summary="List visible playlists",
+        description="Lists public playlists and playlists owned by the authenticated account.",
+    ),
+    post=extend_schema(
+        summary="Create a playlist",
+        request=PlaylistCreateSerializer,
+        responses={201: PlaylistSerializer},
+    ),
+)
 class PlaylistListCreateView(generics.ListCreateAPIView):
     permission_classes = [IsPlaylistUser]
     pagination_class = PlaylistPagination
@@ -57,6 +71,18 @@ class PlaylistListCreateView(generics.ListCreateAPIView):
         )
 
 
+@extend_schema_view(
+    get=extend_schema(summary="Get a playlist", responses=PlaylistSerializer),
+    patch=extend_schema(
+        summary="Update an owned playlist",
+        request=PlaylistCreateSerializer,
+        responses=PlaylistSerializer,
+    ),
+    delete=extend_schema(
+        summary="Delete an owned playlist",
+        responses={204: OpenApiResponse(description="Playlist deleted.")},
+    ),
+)
 class PlaylistDetailView(APIView):
     permission_classes = [IsPlaylistUser]
 
@@ -90,6 +116,17 @@ class PlaylistDetailView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+@extend_schema_view(
+    get=extend_schema(
+        summary="List playlist tracks",
+        responses=TrackSerializer(many=True),
+    ),
+    post=extend_schema(
+        summary="Add a track",
+        request=TrackCreateSerializer,
+        responses={201: TrackSerializer},
+    ),
+)
 class PlaylistTrackListCreateView(APIView):
     permission_classes = [IsPlaylistUser]
 
@@ -129,6 +166,17 @@ class PlaylistTrackListCreateView(APIView):
         )
 
 
+@extend_schema_view(
+    patch=extend_schema(
+        summary="Update an owned track",
+        request=TrackSerializer(partial=True),
+        responses=TrackSerializer,
+    ),
+    delete=extend_schema(
+        summary="Delete an owned track",
+        responses={204: OpenApiResponse(description="Track deleted.")},
+    ),
+)
 class TrackDetailView(APIView):
     permission_classes = [IsPlaylistUser]
 
@@ -149,6 +197,11 @@ class TrackDetailView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+@extend_schema(
+    summary="Reorder playlist tracks",
+    request=ReorderTracksSerializer,
+    responses=TrackSerializer(many=True),
+)
 class ReorderTracksView(APIView):
     permission_classes = [IsPlaylistUser]
 
@@ -192,8 +245,19 @@ class ReorderTracksView(APIView):
         return Response(TrackSerializer(playlist.tracks.all(), many=True).data)
 
 
+@extend_schema_view(
+    post=extend_schema(
+        summary="Follow a public playlist",
+        responses={200: FollowResponseSerializer, 201: FollowResponseSerializer},
+    ),
+    delete=extend_schema(
+        summary="Unfollow a public playlist",
+        responses={204: OpenApiResponse(description="Playlist unfollowed.")},
+    ),
+)
 class FollowPlaylistView(APIView):
     permission_classes = [IsPlaylistUser]
+    serializer_class = FollowResponseSerializer
 
     def post(self, request, playlist_id):
         playlist = get_object_or_404(
@@ -217,6 +281,7 @@ class FollowPlaylistView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+@extend_schema(summary="List the most-followed playlists")
 class MostFollowedPlaylistsView(generics.ListAPIView):
     permission_classes = [IsPlaylistUser]
     serializer_class = PlaylistSerializer
