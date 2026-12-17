@@ -11,7 +11,7 @@ services:
       - key: DJANGO_SECRET_KEY
         generateValue: true
       - key: DJANGO_ALLOWED_HOSTS
-        value: mixtape-api.onrender.com
+        value: xx.onrender.com
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET_KEY
