@@ -6,6 +6,8 @@ let accessToken = localStorage.getItem(tokenStorageKey);
 const elements = {
   authPanel: document.querySelector("#auth-panel"),
   appPanel: document.querySelector("#app-panel"),
+  navigation: document.querySelector("#main-navigation"),
+  accountAvatar: document.querySelector("#account-avatar"),
   accountLabel: document.querySelector("#account-label"),
   signout: document.querySelector("#signout-button"),
   authForm: document.querySelector("#auth-form"),
@@ -278,6 +280,9 @@ async function loadDetail(id) {
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         const values = new FormData(form);
+        const submitButton = form.querySelector('[type="submit"]');
+        submitButton.disabled = true;
+        submitButton.textContent = "Adding…";
         try {
           await api(`/playlists/${id}/tracks/`, {
             method: "POST",
@@ -286,6 +291,9 @@ async function loadDetail(id) {
           await loadDetail(id);
         } catch (error) {
           showNotice(notice, error.message, "error");
+        } finally {
+          submitButton.disabled = false;
+          submitButton.textContent = "Add track";
         }
       });
       elements.detailContent.append(form);
@@ -322,6 +330,7 @@ function setupReordering(list, playlistId) {
     dragged = row;
     row.classList.add("dragging");
     event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", row.dataset.id);
   });
   list.addEventListener("dragend", () => {
     dragged?.classList.remove("dragging");
@@ -380,6 +389,10 @@ async function loadAnalytics() {
 
 function renderRoute() {
   const route = location.hash.slice(1) || "home";
+  elements.navigation.querySelectorAll("a").forEach((link) => {
+    if (link.hash === `#${route}`) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
   elements.homeView.hidden = route !== "home";
   elements.detailView.hidden = !route.startsWith("playlist/");
   elements.analyticsView.hidden = route !== "analytics";
@@ -390,9 +403,21 @@ function renderRoute() {
 
 function setAuthenticated(user) {
   currentUser = user;
+  if (!user) {
+    isSignup = false;
+    elements.authForm.reset();
+    elements.authHeading.textContent = "Welcome back";
+    elements.authSubmit.textContent = "Sign in";
+    elements.authMode.textContent = "New here? Create an account";
+    elements.authPassword.autocomplete = "current-password";
+    showNotice(elements.authMessage);
+  }
+  elements.navigation.hidden = !user;
   elements.authPanel.hidden = Boolean(user);
   elements.appPanel.hidden = !user;
   elements.signout.hidden = !user;
+  elements.accountAvatar.hidden = !user;
+  elements.accountAvatar.textContent = user?.email?.[0]?.toUpperCase() || "";
   elements.accountLabel.textContent = user?.email || "Signed out";
   if (user) renderRoute();
 }
@@ -408,6 +433,11 @@ elements.authMode.addEventListener("click", () => {
 
 elements.authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const submitButton = elements.authSubmit;
+  const originalLabel = isSignup ? "Sign up" : "Sign in";
+  submitButton.disabled = true;
+  elements.authMode.disabled = true;
+  submitButton.textContent = isSignup ? "Creating account…" : "Signing in…";
   showNotice(elements.authMessage, isSignup ? "Creating your account…" : "Signing in…");
   try {
     const result = await api(isSignup ? "/auth/register/" : "/auth/login/", {
@@ -423,6 +453,10 @@ elements.authForm.addEventListener("submit", async (event) => {
     setAuthenticated(result.user);
   } catch (error) {
     showNotice(elements.authMessage, error.message, "error");
+  } finally {
+    submitButton.disabled = false;
+    submitButton.textContent = isSignup ? "Sign up" : originalLabel;
+    elements.authMode.disabled = false;
   }
 });
 
@@ -439,6 +473,9 @@ elements.showCreate.addEventListener("click", () => {
 elements.cancelCreate.addEventListener("click", () => { elements.createForm.hidden = true; });
 elements.createForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const submitButton = elements.createForm.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  submitButton.textContent = "Creating…";
   try {
     const playlist = await api("/playlists/", {
       method: "POST",
@@ -452,6 +489,9 @@ elements.createForm.addEventListener("submit", async (event) => {
     location.hash = `#playlist/${playlist.id}`;
   } catch (error) {
     showNotice(elements.homeMessage, error.message, "error");
+  } finally {
+    submitButton.disabled = false;
+    submitButton.textContent = "Create playlist";
   }
 });
 

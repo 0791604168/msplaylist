@@ -10,11 +10,12 @@
   <body>
     <header class="topbar">
       <a class="brand" href="#home" aria-label="Mixtape home"><span class="brand-mark">♫</span> mixtape</a>
-      <nav aria-label="Main navigation">
+      <nav id="main-navigation" aria-label="Main navigation" hidden>
         <a href="#home">Discover</a>
         <a href="#analytics">Most followed</a>
       </nav>
       <div class="account">
+        <span id="account-avatar" class="account-avatar" aria-hidden="true" hidden></span>
         <span id="account-label" class="muted">Checking session…</span>
         <button id="signout-button" class="button button-quiet" hidden>Sign out</button>
       </div>
@@ -26,6 +27,14 @@
           <p class="eyebrow">Good music travels</p>
           <h1>Your next favorite<br>playlist is here.</h1>
           <p>Sign in to make a mix, follow a playlist, and share what you love.</p>
+          <div class="auth-feature">
+            <div class="auth-feature-art" aria-hidden="true"><span>♫</span></div>
+            <div>
+              <p class="auth-feature-label">A little more personal</p>
+              <strong>Your music, your people.</strong>
+              <span>Collect the songs worth coming back to.</span>
+            </div>
+          </div>
         </div>
         <form id="auth-form" class="panel auth-form">
           <h2 id="auth-heading">Welcome back</h2>
@@ -44,6 +53,7 @@
             <h1>Find your next<br><span>repeat-worthy</span> mix.</h1>
             <p class="hero-copy">Made by people, for people. Discover a mood and pass it on.</p>
             <a class="button button-primary hero-link" href="#home">Explore the collection <span aria-hidden="true">↓</span></a>
+            <p class="hero-note"><span aria-hidden="true">✳</span> Good songs sound better shared.</p>
           </div>
           <div class="hero-art" aria-hidden="true">
             <div class="vinyl"><span></span></div>
