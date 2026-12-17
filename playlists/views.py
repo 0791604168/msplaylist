@@ -1,5 +1,5 @@
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import generics, serializers, status
@@ -7,10 +7,13 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Playlist, PlaylistFollow, Track
+from . import storage
+from .media import discard_uploaded_file, remove_replaced_file, upload_media_file
+from .models import AppUser, Playlist, PlaylistFollow, Track
 from .pagination import PlaylistPagination
 from .permissions import IsPlaylistUser
 from .serializers import (
+    ArtworkUploadSerializer,
     PlaylistCreateSerializer,
     PlaylistSerializer,
     FollowResponseSerializer,
@@ -22,6 +25,9 @@ from .serializers import (
 
 def playlist_queryset_for_user(user):
     return Playlist.objects.annotate(
+        owner_avatar_path=Subquery(
+            AppUser.objects.filter(id=OuterRef("owner_id")).values("avatar_path")[:1]
+        ),
         track_count=Count("tracks", distinct=True),
         follower_count=Count("follows", distinct=True),
         is_following=Exists(
@@ -64,10 +70,27 @@ class PlaylistListCreateView(generics.ListCreateAPIView):
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        playlist = serializer.save(owner_id=request.user.id)
+        artwork_file = serializer.validated_data.pop("artwork_file", None)
+        artwork_path = (
+            upload_media_file("artwork", request.user.id, artwork_file)
+            if artwork_file
+            else ""
+        )
+        try:
+            playlist = serializer.save(
+                owner_id=request.user.id,
+                artwork_path=artwork_path,
+            )
+        except Exception:
+            discard_uploaded_file(artwork_path)
+            raise
         playlist = playlist_queryset_for_user(request.user).get(pk=playlist.pk)
         return Response(
-            PlaylistSerializer(playlist).data, status=status.HTTP_201_CREATED
+            PlaylistSerializer(
+                playlist,
+                context={**self.get_serializer_context(), "include_media_urls": False},
+            ).data,
+            status=status.HTTP_201_CREATED,
         )
 
 
@@ -98,7 +121,11 @@ class PlaylistDetailView(APIView):
 
     def get(self, request, playlist_id):
         playlist = self.get_playlist(request, playlist_id)
-        return Response(PlaylistSerializer(playlist).data)
+        return Response(
+            PlaylistSerializer(
+                playlist, context={"include_media_urls": False}
+            ).data
+        )
 
     def patch(self, request, playlist_id):
         playlist = self.get_playlist(request, playlist_id, owner_only=True)
@@ -106,13 +133,84 @@ class PlaylistDetailView(APIView):
             playlist, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        artwork_file = serializer.validated_data.pop("artwork_file", None)
+        old_artwork_path = playlist.artwork_path
+        new_artwork_path = (
+            upload_media_file("artwork", request.user.id, artwork_file)
+            if artwork_file
+            else None
+        )
+        try:
+            if new_artwork_path:
+                serializer.save(artwork_path=new_artwork_path)
+            else:
+                serializer.save()
+        except Exception:
+            discard_uploaded_file(new_artwork_path)
+            raise
+        if new_artwork_path:
+            remove_replaced_file(old_artwork_path)
         playlist = playlist_queryset_for_user(request.user).get(pk=playlist.pk)
-        return Response(PlaylistSerializer(playlist).data)
+        return Response(
+            PlaylistSerializer(
+                playlist, context={"include_media_urls": False}
+            ).data
+        )
 
     def delete(self, request, playlist_id):
         playlist = self.get_playlist(request, playlist_id, owner_only=True)
+        media_paths = [playlist.artwork_path]
+        media_paths.extend(
+            playlist.tracks.exclude(audio_path="").values_list("audio_path", flat=True)
+        )
+        storage.delete_files(media_paths)
         playlist.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PlaylistArtworkView(APIView):
+    permission_classes = [IsPlaylistUser]
+
+    @extend_schema(
+        summary="Upload or replace playlist artwork",
+        request=ArtworkUploadSerializer,
+        responses=PlaylistSerializer,
+    )
+    def post(self, request, playlist_id):
+        playlist = get_object_or_404(
+            Playlist.objects.filter(owner_id=request.user.id), id=playlist_id
+        )
+        serializer = ArtworkUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        artwork_file = serializer.validated_data["artwork_file"]
+        new_path = upload_media_file("artwork", request.user.id, artwork_file)
+        old_path = playlist.artwork_path
+        playlist.artwork_path = new_path
+        try:
+            playlist.save(update_fields=["artwork_path"])
+        except Exception:
+            discard_uploaded_file(new_path)
+            raise
+        remove_replaced_file(old_path)
+        playlist = playlist_queryset_for_user(request.user).get(pk=playlist.pk)
+        return Response(
+            PlaylistSerializer(
+                playlist, context={"include_media_urls": False}
+            ).data
+        )
+
+    @extend_schema(
+        summary="Remove playlist artwork",
+        responses={204: OpenApiResponse(description="Artwork removed.")},
+    )
+    def delete(self, request, playlist_id):
+        playlist = get_object_or_404(
+            Playlist.objects.filter(owner_id=request.user.id), id=playlist_id
+        )
+        old_path = playlist.artwork_path
+        playlist.artwork_path = ""
+        playlist.save(update_fields=["artwork_path"])
+        remove_replaced_file(old_path)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -142,12 +240,24 @@ class PlaylistTrackListCreateView(APIView):
 
     def get(self, request, playlist_id):
         playlist = self.get_playlist(request, playlist_id)
-        return Response(TrackSerializer(playlist.tracks.all(), many=True).data)
+        return Response(
+            TrackSerializer(
+                playlist.tracks.all(),
+                many=True,
+                context={"include_media_urls": True},
+            ).data
+        )
 
     def post(self, request, playlist_id):
         playlist = self.get_playlist(request, playlist_id, owner_only=True)
         serializer = TrackCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        audio_file = serializer.validated_data.pop("audio_file", None)
+        audio_path = (
+            upload_media_file("audio", request.user.id, audio_file)
+            if audio_file
+            else ""
+        )
         last_position = playlist.tracks.order_by("-position").values_list(
             "position", flat=True
         ).first()
@@ -156,13 +266,24 @@ class PlaylistTrackListCreateView(APIView):
         )
         try:
             with transaction.atomic():
-                track = serializer.save(playlist=playlist, position=position)
+                track = serializer.save(
+                    playlist=playlist,
+                    position=position,
+                    audio_path=audio_path,
+                )
         except IntegrityError as error:
+            discard_uploaded_file(audio_path)
             raise ValidationError(
                 {"position": "A track already uses this position."}
             ) from error
+        except Exception:
+            discard_uploaded_file(audio_path)
+            raise
         return Response(
-            TrackSerializer(track).data, status=status.HTTP_201_CREATED
+            TrackSerializer(
+                track, context={"include_media_urls": True}
+            ).data,
+            status=status.HTTP_201_CREATED,
         )
 
 
@@ -189,11 +310,33 @@ class TrackDetailView(APIView):
         track = self.get_track(request, track_id)
         serializer = TrackSerializer(track, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
+        audio_file = serializer.validated_data.pop("audio_file", None)
+        old_audio_path = track.audio_path
+        new_audio_path = (
+            upload_media_file("audio", request.user.id, audio_file)
+            if audio_file
+            else None
+        )
+        try:
+            if new_audio_path:
+                track = serializer.save(audio_path=new_audio_path)
+            else:
+                track = serializer.save()
+        except Exception:
+            discard_uploaded_file(new_audio_path)
+            raise
+        if new_audio_path:
+            remove_replaced_file(old_audio_path)
+        return Response(
+            TrackSerializer(
+                track, context={"include_media_urls": True}
+            ).data
+        )
 
     def delete(self, request, track_id):
-        self.get_track(request, track_id).delete()
+        track = self.get_track(request, track_id)
+        storage.delete_files([track.audio_path])
+        track.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

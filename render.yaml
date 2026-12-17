@@ -14,6 +14,12 @@ services:
         value: xx.onrender.com
       - key: DATABASE_URL
         sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: mixtape-media
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: JWT_ISSUER

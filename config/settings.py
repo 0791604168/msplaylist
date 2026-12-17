@@ -65,6 +65,9 @@ JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "mixtape-frontend")
 JWT_ACCESS_TOKEN_LIFETIME_MINUTES = int(
     os.getenv("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", "1440")
 )
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "mixtape-media")
 
 CORS_ALLOWED_ORIGINS = env_list(
     "FRONTEND_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000"

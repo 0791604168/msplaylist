@@ -9,6 +9,10 @@ const elements = {
   navigation: document.querySelector("#main-navigation"),
   accountAvatar: document.querySelector("#account-avatar"),
   accountLabel: document.querySelector("#account-label"),
+  avatarUpload: document.querySelector("#avatar-upload"),
+  avatarUploadLabel: document.querySelector(".avatar-upload-button"),
+  removeAvatar: document.querySelector("#remove-avatar"),
+  accountMessage: document.querySelector("#account-message"),
   signout: document.querySelector("#signout-button"),
   authForm: document.querySelector("#auth-form"),
   authHeading: document.querySelector("#auth-heading"),
@@ -50,10 +54,11 @@ function showNotice(element, message = "", kind = "") {
 
 async function api(path, options = {}) {
   const { authenticated = true, ...requestOptions } = options;
+  const isFormData = requestOptions.body instanceof FormData;
   const response = await fetch(`${apiBaseUrl}/api${path}`, {
     ...requestOptions,
     headers: {
-      "Content-Type": "application/json",
+      ...(!isFormData ? { "Content-Type": "application/json" } : {}),
       ...(authenticated && accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...requestOptions.headers
     }
@@ -74,9 +79,12 @@ function playlistCard(playlist, noticeElement) {
   card.className = "playlist-card";
   card.innerHTML = `
     <a href="#playlist/${playlist.id}" aria-label="Open ${escapeHtml(playlist.name)}">
-      <div class="card-art" aria-hidden="true">♫</div>
+      <div class="card-art${playlist.artwork_url ? " has-artwork" : ""}" aria-hidden="true">
+        ${playlist.artwork_url ? `<img class="card-art-image" src="${escapeHtml(playlist.artwork_url)}" alt="">` : "♫"}
+      </div>
       <h3>${escapeHtml(playlist.name)}</h3>
     </a>
+    ${playlist.owner_avatar_url ? `<div class="card-owner"><img src="${escapeHtml(playlist.owner_avatar_url)}" alt=""><span>Made by a mixtape member</span></div>` : ""}
     <p class="card-meta">${playlist.track_count} tracks · ${playlist.follower_count} followers</p>
     <div class="card-actions">
       <span class="badge">${playlist.is_public ? "PUBLIC" : "PRIVATE"}</span>
@@ -190,8 +198,22 @@ function makeTrackRow(track, index, isOwner) {
   row.innerHTML = `
     <span class="track-number">${String(index + 1).padStart(2, "0")}</span>
     <span class="track-title">${escapeHtml(track.title)}</span>
-    <a class="track-link" href="${escapeHtml(track.url)}" target="_blank" rel="noopener noreferrer">Listen ↗</a>
+    ${track.audio_url ? `<audio class="track-audio" controls preload="none" src="${escapeHtml(track.audio_url)}"></audio>` : ""}
+    ${isOwner ? `<label class="track-audio-upload-button">${track.audio_url ? "Replace audio" : "Attach audio"}<input type="file" accept="audio/*"></label>` : ""}
+    ${track.url ? `<a class="track-link" href="${escapeHtml(track.url)}" target="_blank" rel="noopener noreferrer">${track.audio_url ? "Source ↗" : "Listen ↗"}</a>` : ""}
     ${isOwner ? `<button class="text-button remove-track" type="button" aria-label="Remove ${escapeHtml(track.title)}">Remove</button>` : ""}`;
+  row.querySelector(".track-audio-upload-button input")?.addEventListener("change", async (event) => {
+    const file = event.currentTarget.files[0];
+    if (!file) return;
+    const body = new FormData();
+    body.append("audio_file", file);
+    try {
+      await api(`/tracks/${track.id}/`, { method: "PATCH", body });
+      await loadDetail(location.hash.split("/")[1]);
+    } catch (error) {
+      showNotice(elements.detailContent.querySelector(".notice"), error.message, "error");
+    }
+  });
   row.querySelector(".remove-track")?.addEventListener("click", async () => {
     try {
       await api(`/tracks/${track.id}/`, { method: "DELETE" });
@@ -214,7 +236,8 @@ async function loadDetail(id) {
     const header = document.createElement("div");
     header.className = "detail-header";
     header.innerHTML = `
-      <div><p class="eyebrow">${playlist.is_public ? "Public playlist" : "Private playlist"}</p>
+      ${playlist.artwork_url ? `<img class="detail-art" src="${escapeHtml(playlist.artwork_url)}" alt="Cover artwork for ${escapeHtml(playlist.name)}">` : ""}
+      <div class="detail-copy"><p class="eyebrow">${playlist.is_public ? "Public playlist" : "Private playlist"}</p>
       <h2>${escapeHtml(playlist.name)}</h2>
       <p class="detail-description">${tracks.length} tracks · ${playlist.follower_count} followers</p></div>
       <div class="detail-actions">
@@ -248,6 +271,43 @@ async function loadDetail(id) {
     });
     elements.detailContent.append(header);
 
+    if (isOwner) {
+      const artworkForm = document.createElement("form");
+      artworkForm.className = "artwork-form";
+      artworkForm.innerHTML = `
+        <label>Playlist cover<input name="artwork_file" type="file" accept="image/jpeg,image/png,image/webp"></label>
+        <button class="button button-quiet" type="submit">${playlist.artwork_url ? "Replace cover" : "Upload cover"}</button>
+        ${playlist.artwork_url ? '<button class="text-button remove-artwork" type="button">Remove cover</button>' : ""}`;
+      artworkForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const file = artworkForm.elements.artwork_file.files[0];
+        if (!file) {
+          showNotice(elements.detailContent.querySelector(".notice"), "Choose an image to upload.", "error");
+          return;
+        }
+        const submitButton = artworkForm.querySelector('[type="submit"]');
+        const body = new FormData();
+        body.append("artwork_file", file);
+        submitButton.disabled = true;
+        try {
+          await api(`/playlists/${id}/artwork/`, { method: "POST", body });
+          await loadDetail(id);
+        } catch (error) {
+          showNotice(elements.detailContent.querySelector(".notice"), error.message, "error");
+          submitButton.disabled = false;
+        }
+      });
+      artworkForm.querySelector(".remove-artwork")?.addEventListener("click", async () => {
+        try {
+          await api(`/playlists/${id}/artwork/`, { method: "DELETE" });
+          await loadDetail(id);
+        } catch (error) {
+          showNotice(elements.detailContent.querySelector(".notice"), error.message, "error");
+        }
+      });
+      elements.detailContent.append(artworkForm);
+    }
+
     const trackHeading = document.createElement("div");
     trackHeading.className = "track-heading";
     trackHeading.innerHTML = `<h3>Track list</h3><span class="muted">${isOwner ? "Drag tracks to change the order" : "In listening order"}</span>`;
@@ -275,18 +335,31 @@ async function loadDetail(id) {
       form.className = "track-form";
       form.innerHTML = `
         <label>Track title<input name="title" maxlength="200" required placeholder="Song title"></label>
-        <label>Link<input name="url" type="url" maxlength="2048" required placeholder="https://…"></label>
+        <label>External link (optional)<input name="url" type="url" maxlength="2048" placeholder="https://…"></label>
+        <label>Audio file (optional)<input name="audio_file" type="file" accept="audio/*"></label>
         <button class="button button-primary" type="submit">Add track</button>`;
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         const values = new FormData(form);
+        const url = String(values.get("url") || "").trim();
+        const audioFile = values.get("audio_file");
+        if (!url && !(audioFile instanceof File && audioFile.size > 0)) {
+          showNotice(notice, "Add an external link or choose an audio file.", "error");
+          return;
+        }
+        const body = new FormData();
+        body.append("title", values.get("title"));
+        if (url) body.append("url", url);
+        if (audioFile instanceof File && audioFile.size > 0) {
+          body.append("audio_file", audioFile);
+        }
         const submitButton = form.querySelector('[type="submit"]');
         submitButton.disabled = true;
         submitButton.textContent = "Adding…";
         try {
           await api(`/playlists/${id}/tracks/`, {
             method: "POST",
-            body: JSON.stringify({ title: values.get("title"), url: values.get("url") })
+            body
           });
           await loadDetail(id);
         } catch (error) {
@@ -325,6 +398,7 @@ async function loadDetail(id) {
 function setupReordering(list, playlistId) {
   let dragged = null;
   list.addEventListener("dragstart", (event) => {
+    if (event.target.closest("button, a, input, audio, label")) return;
     const row = event.target.closest(".track-row");
     if (!row) return;
     dragged = row;
@@ -417,7 +491,17 @@ function setAuthenticated(user) {
   elements.appPanel.hidden = !user;
   elements.signout.hidden = !user;
   elements.accountAvatar.hidden = !user;
-  elements.accountAvatar.textContent = user?.email?.[0]?.toUpperCase() || "";
+  elements.accountAvatar.replaceChildren();
+  if (user?.avatar_url) {
+    const image = document.createElement("img");
+    image.src = user.avatar_url;
+    image.alt = "";
+    elements.accountAvatar.append(image);
+  } else {
+    elements.accountAvatar.textContent = user?.email?.[0]?.toUpperCase() || "";
+  }
+  elements.avatarUploadLabel.hidden = !user;
+  elements.removeAvatar.hidden = !user?.avatar_url;
   elements.accountLabel.textContent = user?.email || "Signed out";
   if (user) renderRoute();
 }
@@ -466,6 +550,31 @@ elements.signout.addEventListener("click", () => {
   setAuthenticated(null);
 });
 
+elements.avatarUpload.addEventListener("change", async () => {
+  const file = elements.avatarUpload.files[0];
+  if (!file) return;
+  const body = new FormData();
+  body.append("avatar_file", file);
+  try {
+    setAuthenticated(await api("/auth/me/avatar/", { method: "POST", body }));
+    showNotice(elements.accountMessage, "Avatar updated.", "success");
+  } catch (error) {
+    showNotice(elements.accountMessage, error.message, "error");
+  } finally {
+    elements.avatarUpload.value = "";
+  }
+});
+
+elements.removeAvatar.addEventListener("click", async () => {
+  try {
+    await api("/auth/me/avatar/", { method: "DELETE" });
+    setAuthenticated({ ...currentUser, avatar_url: null });
+    showNotice(elements.accountMessage, "Avatar removed.", "success");
+  } catch (error) {
+    showNotice(elements.accountMessage, error.message, "error");
+  }
+});
+
 elements.showCreate.addEventListener("click", () => {
   elements.createForm.hidden = !elements.createForm.hidden;
   if (!elements.createForm.hidden) elements.playlistName.focus();
@@ -477,12 +586,15 @@ elements.createForm.addEventListener("submit", async (event) => {
   submitButton.disabled = true;
   submitButton.textContent = "Creating…";
   try {
+    const body = new FormData();
+    body.append("name", elements.playlistName.value);
+    body.append("is_public", String(elements.playlistPublic.checked));
+    if (elements.createForm.elements.artwork_file.files[0]) {
+      body.append("artwork_file", elements.createForm.elements.artwork_file.files[0]);
+    }
     const playlist = await api("/playlists/", {
       method: "POST",
-      body: JSON.stringify({
-        name: elements.playlistName.value,
-        is_public: elements.playlistPublic.checked
-      })
+      body
     });
     elements.createForm.reset();
     elements.createForm.hidden = true;

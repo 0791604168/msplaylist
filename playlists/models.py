@@ -8,6 +8,7 @@ class AppUser(models.Model):
     email = models.EmailField(unique=True)
     password_hash = models.CharField(max_length=128)
     created_at = models.DateTimeField(auto_now_add=True)
+    avatar_path = models.CharField(max_length=1024, blank=True)
     role = "user"
 
     @property
@@ -21,6 +22,7 @@ class Playlist(models.Model):
     is_public = models.BooleanField(default=False)
     owner_id = models.UUIDField()
     created_at = models.DateTimeField(auto_now_add=True)
+    artwork_path = models.CharField(max_length=1024, blank=True)
 
     class Meta:
         ordering = ["-created_at", "name"]
@@ -32,8 +34,9 @@ class Track(models.Model):
         Playlist, related_name="tracks", on_delete=models.CASCADE
     )
     title = models.CharField(max_length=200)
-    url = models.URLField(max_length=2048)
+    url = models.URLField(max_length=2048, blank=True, null=True)
     position = models.PositiveIntegerField()
+    audio_path = models.CharField(max_length=1024, blank=True)
 
     class Meta:
         ordering = ["position", "id"]

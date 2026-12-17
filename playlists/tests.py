@@ -1,11 +1,22 @@
+from io import BytesIO
 from time import time
+from unittest.mock import patch
 
 import jwt
+from django.core.files.uploadedfile import SimpleUploadedFile
+from PIL import Image
 from rest_framework.test import APIClient, APITestCase
 
 from django.contrib.auth.hashers import make_password
 
 from .models import AppUser, Playlist, PlaylistFollow, Track
+
+
+def image_upload(name):
+    image = Image.new("RGB", (2, 2), "green")
+    image_data = BytesIO()
+    image.save(image_data, format="PNG")
+    return SimpleUploadedFile(name, image_data.getvalue(), content_type="image/png")
 
 
 class PlaylistAPITests(APITestCase):
@@ -160,6 +171,112 @@ class PlaylistAPITests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(AppUser.objects.filter(email="new@example.com").exists())
 
+    def test_create_playlist_uploads_artwork_to_storage(self):
+        with (
+            patch(
+                "playlists.views.upload_media_file",
+                return_value=f"artwork/{self.owner_id}/cover.png",
+            ),
+            patch(
+                "playlists.serializers.storage.create_signed_url",
+                return_value="https://storage.example/cover",
+            ),
+        ):
+            response = self.client.post(
+                "/api/playlists/",
+                {
+                    "name": "Artwork mix",
+                    "is_public": "true",
+                    "artwork_file": image_upload("cover.png"),
+                },
+                format="multipart",
+            )
+
+        self.assertEqual(response.status_code, 201)
+        playlist = Playlist.objects.get(name="Artwork mix")
+        self.assertEqual(playlist.artwork_path, f"artwork/{self.owner_id}/cover.png")
+        self.assertEqual(
+            response.data["artwork_url"], "https://storage.example/cover"
+        )
+
+    def test_create_track_uploads_audio_and_keeps_external_links_optional(self):
+        audio = SimpleUploadedFile(
+            "track.mp3", b"sample audio", content_type="audio/mpeg"
+        )
+        with (
+            patch(
+                "playlists.views.upload_media_file",
+                return_value=f"audio/{self.owner_id}/track.mp3",
+            ),
+            patch(
+                "playlists.serializers.storage.create_signed_url",
+                return_value="https://storage.example/audio",
+            ),
+        ):
+            response = self.client.post(
+                f"/api/playlists/{self.playlist.id}/tracks/",
+                {"title": "Uploaded track", "audio_file": audio},
+                format="multipart",
+            )
+
+        self.assertEqual(response.status_code, 201)
+        track = Track.objects.get(title="Uploaded track")
+        self.assertIsNone(track.url)
+        self.assertEqual(track.audio_path, f"audio/{self.owner_id}/track.mp3")
+        self.assertEqual(response.data["audio_url"], "https://storage.example/audio")
+
+    def test_track_requires_a_link_or_an_uploaded_audio_file(self):
+        response = self.client.post(
+            f"/api/playlists/{self.playlist.id}/tracks/",
+            {"title": "Missing media"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Track.objects.count(), 0)
+
+    def test_account_avatar_upload_returns_signed_url(self):
+        with (
+            patch(
+                "playlists.auth_views.upload_media_file",
+                return_value=f"avatars/{self.owner_id}/avatar.png",
+            ),
+            patch(
+                "playlists.auth_views.storage.create_signed_url",
+                return_value="https://storage.example/avatar",
+            ),
+        ):
+            response = self.client.post(
+                "/api/auth/me/avatar/",
+                {"avatar_file": image_upload("avatar.png")},
+                format="multipart",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.owner.avatar_path, f"avatars/{self.owner_id}/avatar.png")
+        self.assertEqual(response.data["avatar_url"], "https://storage.example/avatar")
+
+    def test_public_playlist_exposes_owner_avatar_to_authenticated_users(self):
+        playlist = Playlist.objects.create(
+            name="Member mix", is_public=True, owner_id=self.other_id
+        )
+        self.other.avatar_path = f"avatars/{self.other_id}/avatar.png"
+        self.other.save(update_fields=["avatar_path"])
+
+        with patch(
+            "playlists.serializers.storage.create_signed_url",
+            return_value="https://storage.example/avatar",
+        ) as create_signed_url:
+            response = self.client.get("/api/playlists/")
+
+        result = next(
+            item for item in response.data["results"] if item["id"] == str(playlist.id)
+        )
+        self.assertEqual(
+            result["owner_avatar_url"], "https://storage.example/avatar"
+        )
+        create_signed_url.assert_called_once_with(self.other.avatar_path)
+
     def test_login_returns_jwt_for_valid_credentials(self):
         response = self.client.post(
             "/api/auth/login/",
@@ -191,6 +308,8 @@ class PlaylistAPITests(APITestCase):
         self.assertEqual(response.status_code, 200)
         schema = response.data
         self.assertIn("/api/auth/login/", schema["paths"])
+        self.assertIn("/api/auth/me/avatar/", schema["paths"])
+        self.assertIn("/api/playlists/{playlist_id}/artwork/", schema["paths"])
         self.assertIn("/api/playlists/{playlist_id}/tracks/reorder/", schema["paths"])
         self.assertEqual(
             schema["components"]["securitySchemes"]["bearerAuth"],

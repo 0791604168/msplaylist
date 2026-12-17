@@ -7,8 +7,24 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .authentication import issue_access_token
+from . import storage
+from .media import discard_uploaded_file, remove_replaced_file, upload_media_file
 from .models import AppUser
-from .serializers import AccountSerializer, AuthTokenSerializer
+from .serializers import (
+    AccountSerializer,
+    AvatarUploadSerializer,
+    AuthTokenSerializer,
+)
+
+
+def account_payload(user):
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "avatar_url": (
+            storage.create_signed_url(user.avatar_path) if user.avatar_path else None
+        ),
+    }
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -52,7 +68,7 @@ class RegisterView(APIView):
         return Response(
             {
                 "access_token": issue_access_token(user),
-                "user": {"id": str(user.id), "email": user.email},
+                "user": account_payload(user),
             },
             status=status.HTTP_201_CREATED,
         )
@@ -79,7 +95,7 @@ class LoginView(APIView):
         return Response(
             {
                 "access_token": issue_access_token(user),
-                "user": {"id": str(user.id), "email": user.email},
+                "user": account_payload(user),
             }
         )
 
@@ -87,4 +103,38 @@ class LoginView(APIView):
 class CurrentUserView(APIView):
     @extend_schema(summary="Get the current account", responses=AccountSerializer)
     def get(self, request):
-        return Response({"id": str(request.user.id), "email": request.user.email})
+        return Response(account_payload(request.user))
+
+
+class CurrentUserAvatarView(APIView):
+    @extend_schema(
+        summary="Upload or replace the current account avatar",
+        request=AvatarUploadSerializer,
+        responses=AccountSerializer,
+    )
+    def post(self, request):
+        serializer = AvatarUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        avatar_path = upload_media_file(
+            "avatars", request.user.id, serializer.validated_data["avatar_file"]
+        )
+        old_avatar_path = request.user.avatar_path
+        request.user.avatar_path = avatar_path
+        try:
+            request.user.save(update_fields=["avatar_path"])
+        except Exception:
+            discard_uploaded_file(avatar_path)
+            raise
+        remove_replaced_file(old_avatar_path)
+        return Response(account_payload(request.user))
+
+    @extend_schema(
+        summary="Remove the current account avatar",
+        responses=AccountSerializer,
+    )
+    def delete(self, request):
+        old_avatar_path = request.user.avatar_path
+        request.user.avatar_path = ""
+        request.user.save(update_fields=["avatar_path"])
+        remove_replaced_file(old_avatar_path)
+        return Response(account_payload(request.user))

@@ -3,19 +3,30 @@ from django.urls import path
 from .views import (
     FollowPlaylistView,
     MostFollowedPlaylistsView,
+    PlaylistArtworkView,
     PlaylistDetailView,
     PlaylistListCreateView,
     PlaylistTrackListCreateView,
     ReorderTracksView,
     TrackDetailView,
 )
-from .auth_views import CurrentUserView, LoginView, RegisterView
+from .auth_views import (
+    CurrentUserAvatarView,
+    CurrentUserView,
+    LoginView,
+    RegisterView,
+)
 
 
 urlpatterns = [
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", LoginView.as_view(), name="auth-login"),
     path("auth/me/", CurrentUserView.as_view(), name="auth-me"),
+    path(
+        "auth/me/avatar/",
+        CurrentUserAvatarView.as_view(),
+        name="auth-me-avatar",
+    ),
     path("playlists/", PlaylistListCreateView.as_view(), name="playlist-list"),
     path(
         "playlists/<uuid:playlist_id>/",
@@ -26,6 +37,11 @@ urlpatterns = [
         "playlists/<uuid:playlist_id>/tracks/",
         PlaylistTrackListCreateView.as_view(),
         name="playlist-tracks",
+    ),
+    path(
+        "playlists/<uuid:playlist_id>/artwork/",
+        PlaylistArtworkView.as_view(),
+        name="playlist-artwork",
     ),
     path(
         "playlists/<uuid:playlist_id>/tracks/reorder/",
