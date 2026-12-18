@@ -204,7 +204,7 @@ function makeTrackRow(track, index, isOwner) {
     ? `<audio class="track-audio" controls preload="none" src="${escapeHtml(track.audio_url)}"></audio>`
     : "";
   const embed = track.playback_type === "audiomack" && track.embed_url
-    ? `<span class="provider-player-wrap"><iframe class="provider-player" src="${escapeHtml(track.embed_url)}" title="Play ${escapeHtml(track.title)} on Audiomack" loading="lazy" allow="autoplay; encrypted-media"></iframe><span class="playback-note">Audiomack playback is not included in Mixtape play counts.</span></span>`
+    ? `<span class="provider-player-wrap"><iframe class="provider-player" src="${escapeHtml(track.embed_url)}" title="Play ${escapeHtml(track.title)} on Audiomack" loading="lazy" allow="autoplay; encrypted-media"></iframe><span class="playback-note">Use Audiomack's controls; playback speed and Mixtape play counts aren't available here.</span></span>`
     : "";
   const linkLabel = track.playback_type === "audiomack"
     ? "Open on Audiomack ↗"
@@ -291,7 +291,159 @@ function observeTrackPlay(audio, track, row) {
   });
 }
 
+function setupPlaylistPlayer(list, notice) {
+  const getTracks = () => [...list.querySelectorAll(".track-audio")].map((audio) => ({
+    audio,
+    title: audio.closest(".track-row").querySelector(".track-title").textContent
+  }));
+  if (!getTracks().length) return;
+
+  const player = document.createElement("div");
+  player.className = "playlist-player";
+  player.innerHTML = `
+    <span class="player-current" aria-live="polite">Choose a track to begin.</span>
+    <div class="player-actions">
+      <button class="button button-quiet" type="button" data-player-previous aria-label="Previous track">Previous</button>
+      <button class="button button-primary" type="button" data-player-toggle aria-label="Play track">Play</button>
+      <button class="button button-quiet" type="button" data-player-next aria-label="Next track">Next</button>
+      <button class="button button-quiet" type="button" data-player-stop aria-label="Stop playback">Stop</button>
+      <label class="player-speed">Speed
+        <select aria-label="Playback speed">
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+      </label>
+    </div>`;
+  list.before(player);
+
+  const currentLabel = player.querySelector(".player-current");
+  const previousButton = player.querySelector("[data-player-previous]");
+  const toggleButton = player.querySelector("[data-player-toggle]");
+  const nextButton = player.querySelector("[data-player-next]");
+  const stopButton = player.querySelector("[data-player-stop]");
+  const speedSelect = player.querySelector(".player-speed select");
+  let activeAudio = null;
+  let stoppedAudio = null;
+
+  const getActiveIndex = (tracks) =>
+    tracks.findIndex(({ audio }) => audio === activeAudio);
+  const setStatus = (state) => {
+    const activeTrack = getTracks().find(({ audio }) => audio === activeAudio);
+    currentLabel.textContent = activeTrack ? `${state}: ${activeTrack.title}` : state;
+  };
+  const updateControls = () => {
+    const tracks = getTracks();
+    const activeIndex = getActiveIndex(tracks);
+    previousButton.disabled = activeIndex < 0
+      || (activeIndex === 0 && activeAudio.currentTime <= 3);
+    nextButton.disabled = !tracks.length || activeIndex === tracks.length - 1;
+    stopButton.disabled = !activeAudio;
+    toggleButton.textContent = activeAudio && !activeAudio.paused ? "Pause" : "Play";
+    toggleButton.setAttribute(
+      "aria-label",
+      activeAudio && !activeAudio.paused ? "Pause playback" : "Play track"
+    );
+  };
+  const handlePlayError = (error) => {
+    setStatus("Unable to play");
+    showNotice(notice, error.message, "error");
+    updateControls();
+  };
+  const playActive = () => {
+    if (!activeAudio) {
+      playTrack(0);
+      return;
+    }
+    if (activeAudio.ended) activeAudio.currentTime = 0;
+    activeAudio.playbackRate = Number(speedSelect.value);
+    try {
+      const playPromise = activeAudio.play();
+      if (playPromise) playPromise.catch(handlePlayError);
+    } catch (error) {
+      handlePlayError(error);
+    }
+  };
+  const playTrack = (index) => {
+    const tracks = getTracks();
+    const selected = tracks[index];
+    if (!selected) return;
+    activeAudio = selected.audio;
+    tracks.forEach(({ audio }) => {
+      if (audio !== activeAudio) audio.pause();
+    });
+    if (activeAudio.readyState > 0) activeAudio.currentTime = 0;
+    setStatus("Playing");
+    updateControls();
+    playActive();
+  };
+
+  getTracks().forEach(({ audio }) => {
+    audio.addEventListener("play", () => {
+      activeAudio = audio;
+      stoppedAudio = null;
+      getTracks().forEach(({ audio: otherAudio }) => {
+        if (otherAudio !== audio) otherAudio.pause();
+      });
+      audio.playbackRate = Number(speedSelect.value);
+      setStatus("Playing");
+      updateControls();
+    });
+    audio.addEventListener("pause", () => {
+      if (audio !== activeAudio || audio === stoppedAudio || audio.ended) return;
+      setStatus("Paused");
+      updateControls();
+    });
+    audio.addEventListener("ended", () => {
+      if (audio !== activeAudio) return;
+      const tracks = getTracks();
+      const nextIndex = getActiveIndex(tracks) + 1;
+      if (nextIndex < tracks.length) playTrack(nextIndex);
+      else {
+        setStatus("Finished");
+        updateControls();
+      }
+    });
+    audio.addEventListener("timeupdate", () => {
+      if (audio === activeAudio) updateControls();
+    });
+  });
+
+  previousButton.addEventListener("click", () => {
+    const tracks = getTracks();
+    const index = getActiveIndex(tracks);
+    if (index < 0) return;
+    if (activeAudio.currentTime > 3) playTrack(index);
+    else playTrack(index - 1);
+  });
+  toggleButton.addEventListener("click", () => {
+    if (activeAudio && !activeAudio.paused) activeAudio.pause();
+    else playActive();
+  });
+  nextButton.addEventListener("click", () => {
+    const tracks = getTracks();
+    const index = getActiveIndex(tracks);
+    playTrack(index < 0 ? 0 : index + 1);
+  });
+  stopButton.addEventListener("click", () => {
+    if (!activeAudio) return;
+    stoppedAudio = activeAudio;
+    activeAudio.pause();
+    activeAudio.currentTime = 0;
+    setStatus("Stopped");
+    updateControls();
+  });
+  speedSelect.addEventListener("change", () => {
+    const playbackRate = Number(speedSelect.value);
+    getTracks().forEach(({ audio }) => { audio.playbackRate = playbackRate; });
+  });
+  updateControls();
+}
+
 async function loadDetail(id) {
+  elements.detailContent.querySelectorAll(".track-audio").forEach((audio) => audio.pause());
   elements.detailContent.innerHTML = '<div class="empty-state">Loading playlist…</div>';
   try {
     const playlist = await api(`/playlists/${id}/`);
@@ -395,6 +547,7 @@ async function loadDetail(id) {
     notice.className = "notice";
     notice.setAttribute("role", "status");
     elements.detailContent.append(notice);
+    setupPlaylistPlayer(list, notice);
 
     if (isOwner) {
       const form = document.createElement("form");
@@ -529,6 +682,7 @@ async function loadAnalytics() {
 
 async function loadMostPlayed(page = 1) {
   mostPlayedPage = page;
+  elements.mostPlayedList.querySelectorAll(".track-audio").forEach((audio) => audio.pause());
   elements.mostPlayedList.setAttribute("aria-busy", "true");
   elements.mostPlayedList.replaceChildren();
   elements.mostPlayedPagination.replaceChildren();
@@ -547,6 +701,7 @@ async function loadMostPlayed(page = 1) {
         makeTrackRow(track, (page - 1) * 10 + index, false)
       );
     });
+    setupPlaylistPlayer(elements.mostPlayedList, elements.mostPlayedMessage);
     if (result.previous) {
       const previous = document.createElement("button");
       previous.className = "button button-quiet";
@@ -569,6 +724,7 @@ async function loadMostPlayed(page = 1) {
 }
 
 function renderRoute() {
+  document.querySelectorAll(".track-audio").forEach((audio) => audio.pause());
   const route = location.hash.slice(1) || "home";
   elements.navigation.querySelectorAll("a").forEach((link) => {
     if (link.hash === `#${route}`) link.setAttribute("aria-current", "page");

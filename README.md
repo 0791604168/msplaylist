@@ -9,7 +9,7 @@ A playlist-sharing app with a static HTML/CSS/JavaScript frontend, a Django REST
 - Playlist artwork, audio uploads and external track links, and account avatars stored in private Supabase Storage with access-checked signed URLs.
 - Playlist and track create/read/update/delete API operations, zero-based track positions, and drag-to-reorder.
 - Search playlists and tracks, follow/unfollow mixes, and browse a paginated most-followed list.
-- Play uploaded and direct audio links in the app, embed supported Audiomack tracks, and rank in-app plays after 30 seconds of actual playback.
+- Play uploaded and direct audio links in the app with previous/next, pause/stop, and speed controls; embed supported Audiomack tracks and rank in-app plays after 30 seconds of actual playback.
 - Django role checks, ownership checks, request validation, and PostgreSQL row-level security.
 - API tests cover registration, login, signed-token authentication, private visibility, role rejection, invalid input, and reorder behavior.
 

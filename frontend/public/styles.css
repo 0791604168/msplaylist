@@ -1316,3 +1316,56 @@ footer {
   .account-avatar { flex-basis: 30px; }
   .detail-art { width: 100%; max-width: 220px; }
 }
+
+.playlist-player {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.player-current {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.player-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.player-actions .button { min-height: 36px; padding: 8px 12px; }
+.player-actions .button:disabled { opacity: .45; cursor: not-allowed; }
+.player-speed {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.player-speed select {
+  width: auto;
+  min-width: 70px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+}
+
+@media (max-width: 760px) {
+  .playlist-player { align-items: flex-start; flex-direction: column; }
+  .player-actions { justify-content: flex-start; }
+}
