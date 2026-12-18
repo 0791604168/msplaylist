@@ -196,13 +196,15 @@ async function loadPlaylists(page = 1, search = currentSearch) {
   }
 }
 
-function makeTrackRow(track, index, isOwner) {
+function makeTrackRow(track, isOwner) {
   const row = document.createElement("li");
   row.className = "track-row";
   row.draggable = isOwner;
   row.dataset.id = track.id;
+  row.dataset.playlistName = track.playlist_name || "";
+  row.dataset.playlistArtworkUrl = track.playlist_artwork_url || "";
   const audioSource = track.audio_url && track.can_count_plays
-    ? `<audio class="track-audio" controls preload="none" src="${escapeHtml(track.audio_url)}"></audio>`
+    ? `<audio class="track-audio" preload="none" src="${escapeHtml(track.audio_url)}"></audio>`
     : "";
   const embed = track.playback_type === "audiomack" && track.embed_url
     ? `<span class="provider-player-wrap"><iframe class="provider-player" src="${escapeHtml(track.embed_url)}" title="Play ${escapeHtml(track.title)} on Audiomack" loading="lazy" allow="autoplay; encrypted-media"></iframe><span class="playback-note">Use Audiomack's controls; playback speed and Mixtape play counts aren't available here.</span></span>`
@@ -213,19 +215,34 @@ function makeTrackRow(track, index, isOwner) {
       ? "Open on Boomplay ↗"
       : "Source ↗";
   row.innerHTML = `
-    <span class="track-number">${String(index + 1).padStart(2, "0")}</span>
+    <button class="track-play-button" type="button" data-track-play aria-label="Play ${escapeHtml(track.title)}">${playerIcon("play")}</button>
     <span class="track-info">
       <span class="track-title">${escapeHtml(track.title)}</span>
       ${track.playlist_name ? `<a class="ranked-playlist" href="#playlist/${track.playlist_id}">${escapeHtml(track.playlist_name)}</a>` : ""}
-      <span class="track-play-count">${track.play_count || 0} plays</span>
+      <span class="track-stats"><span class="track-play-count">${track.play_count || 0} plays</span><span class="track-like-count">${track.like_count || 0} likes</span></span>
     </span>
     ${audioSource}
     ${embed}
+    <button class="track-like-button" type="button" data-track-like="${escapeHtml(track.id)}" data-track-title="${escapeHtml(track.title)}" aria-label="${track.is_liked ? "Unlike" : "Like"} ${escapeHtml(track.title)}" aria-pressed="${Boolean(track.is_liked)}">${playerIcon("heart")}<span class="like-count">${track.like_count || 0}</span></button>
     ${isOwner ? `<label class="track-audio-upload-button">${track.playback_type === "upload" ? "Replace audio" : "Attach audio"}<input type="file" accept="audio/*"></label>` : ""}
     ${track.url ? `<a class="track-link" href="${escapeHtml(track.url)}" target="_blank" rel="noopener noreferrer">${linkLabel}</a>` : ""}
     ${isOwner ? `<button class="text-button remove-track" type="button" aria-label="Remove ${escapeHtml(track.title)}">Remove</button>` : ""}`;
   const audio = row.querySelector(".track-audio");
   if (audio && track.can_count_plays) observeTrackPlay(audio, track, row);
+  row.querySelector("[data-track-play]")?.addEventListener("click", () => {
+    if (audio) return;
+    if (track.embed_url) {
+      row.querySelector(".provider-player")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else if (track.url) {
+      window.open(track.url, "_blank", "noopener,noreferrer");
+    }
+  });
+  row.querySelector("[data-track-like]")?.addEventListener("click", (event) => {
+    const notice = elements.detailContent.contains(row)
+      ? elements.detailContent.querySelector(".notice")
+      : elements.mostPlayedMessage;
+    toggleTrackLike(event.currentTarget, notice);
+  });
   row.querySelector(".track-audio-upload-button input")?.addEventListener("change", async (event) => {
     const file = event.currentTarget.files[0];
     if (!file) return;
@@ -247,6 +264,65 @@ function makeTrackRow(track, index, isOwner) {
     }
   });
   return row;
+}
+
+function playerIcon(name) {
+  const paths = {
+    play: '<path d="M8 5v14l11-7z"/>',
+    pause: '<path d="M7 5h4v14H7zM15 5h4v14h-4z"/>',
+    previous: '<path d="M6 5v14M19 6l-9 6 9 6z"/>',
+    next: '<path d="M18 5v14M5 6l9 6-9 6z"/>',
+    shuffle: '<path d="m18 14 4 4-4 4M18 2l4 4-4 4M2 18h2.5a5 5 0 0 0 4-2l7-10a5 5 0 0 1 4-2H22M2 6h2.5a5 5 0 0 1 4 2l1.5 2M14 14l1.5 2a5 5 0 0 0 4 2H22"/>',
+    repeat: '<path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/>',
+    heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    up: '<path d="m6 15 6-6 6 6"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    speed: '<path d="M12 14l4-4M20.2 15A8.5 8.5 0 1 1 18 6.4M12 2v2"/>'
+  };
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths[name]}</svg>`;
+}
+
+function toggleTrackLike(button, notice) {
+  if (!button || button.disabled) return;
+  const trackId = button.dataset.trackLike;
+  if (!trackId) return;
+  const shouldLike = button.getAttribute("aria-pressed") !== "true";
+  button.disabled = true;
+  api(`/tracks/${trackId}/like/`, { method: shouldLike ? "POST" : "DELETE" })
+    .then((result) => setTrackLikeState(trackId, result))
+    .catch((error) => showNotice(notice, error.message, "error"))
+    .finally(() => { button.disabled = false; });
+}
+
+function setTrackLikeState(trackId, result) {
+  document.querySelectorAll("[data-track-like]").forEach((button) => {
+    if (button.dataset.trackLike !== String(trackId)) return;
+    button.setAttribute("aria-pressed", String(result.is_liked));
+    button.setAttribute(
+      "aria-label",
+      `${result.is_liked ? "Unlike" : "Like"} ${button.dataset.trackTitle || "track"}`
+    );
+    button.classList.toggle("is-liked", result.is_liked);
+    const count = button.querySelector(".like-count");
+    if (count) count.textContent = String(result.like_count);
+  });
+  document.querySelectorAll(".track-row").forEach((row) => {
+    if (row.dataset.id === String(trackId)) {
+      const count = row.querySelector(".track-like-count");
+      if (count) count.textContent = `${result.like_count} ${result.like_count === 1 ? "like" : "likes"}`;
+    }
+  });
+}
+
+function formatPlaybackTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "--:--";
+  const totalSeconds = Math.floor(seconds);
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainder = String(totalSeconds % 60).padStart(2, "0");
+  return minutes >= 60
+    ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${remainder}`
+    : `${minutes}:${remainder}`;
 }
 
 function observeTrackPlay(audio, track, row) {
@@ -292,61 +368,172 @@ function observeTrackPlay(audio, track, row) {
   });
 }
 
-function setupPlaylistPlayer(list, notice) {
-  const getTracks = () => [...list.querySelectorAll(".track-audio")].map((audio) => ({
-    audio,
-    title: audio.closest(".track-row").querySelector(".track-title").textContent
-  }));
+function setupPlaylistPlayer(list, notice, playlist = null) {
+  const getTracks = () => [...list.querySelectorAll(".track-audio")].map((audio) => {
+    const row = audio.closest(".track-row");
+    return {
+      audio,
+      row,
+      title: row.querySelector(".track-title").textContent,
+      playlistName: row.dataset.playlistName || playlist?.name || "Mixtape",
+      artworkUrl: row.dataset.playlistArtworkUrl || playlist?.artwork_url || ""
+    };
+  });
   if (!getTracks().length) return;
 
-  const player = document.createElement("div");
+  const player = document.createElement("section");
   player.className = "playlist-player";
+  player.setAttribute("aria-label", "Music player");
   player.innerHTML = `
-    <span class="player-current" aria-live="polite">Choose a track to begin.</span>
-    <div class="player-actions">
-      <button class="button button-quiet" type="button" data-player-previous aria-label="Previous track">Previous</button>
-      <button class="button button-primary" type="button" data-player-toggle aria-label="Play track">Play</button>
-      <button class="button button-quiet" type="button" data-player-next aria-label="Next track">Next</button>
-      <button class="button button-quiet" type="button" data-player-stop aria-label="Stop playback">Stop</button>
-      <label class="player-speed">Speed
-        <select aria-label="Playback speed">
-          <option value="0.75">0.75×</option>
-          <option value="1" selected>1×</option>
-          <option value="1.25">1.25×</option>
-          <option value="1.5">1.5×</option>
-          <option value="2">2×</option>
-        </select>
-      </label>
-    </div>`;
+    <div class="player-artwork">
+      <img class="player-artwork-image" alt="" hidden>
+      <span class="player-artwork-fallback" aria-hidden="true">♫</span>
+      <span class="player-source">MIXTAPE PLAYER</span>
+    </div>
+    <div class="player-information">
+      <div class="player-track-heading">
+        <div>
+          <p class="player-state" aria-live="polite">Ready to play</p>
+          <h2 class="player-current">Choose a track to begin.</h2>
+          <p class="player-artist"></p>
+        </div>
+        <button class="player-like-button" type="button" data-track-like="" aria-label="Like current track" aria-pressed="false" disabled>${playerIcon("heart")}<span class="like-count">0</span></button>
+      </div>
+      <div class="player-progress">
+        <span data-player-elapsed>0:00</span>
+        <input type="range" min="0" max="1000" value="0" step="1" data-player-seek aria-label="Seek through track" disabled>
+        <span data-player-duration>--:--</span>
+      </div>
+      <div class="player-controls">
+        <button class="player-icon-button" type="button" data-player-shuffle aria-label="Turn shuffle on" aria-pressed="false" title="Shuffle">${playerIcon("shuffle")}</button>
+        <button class="player-icon-button" type="button" data-player-previous aria-label="Previous track" title="Previous">${playerIcon("previous")}</button>
+        <button class="player-icon-button player-main-toggle" type="button" data-player-toggle aria-label="Play track" title="Play">${playerIcon("play")}<span class="visually-hidden" data-player-toggle-label>Play</span></button>
+        <button class="player-icon-button" type="button" data-player-next aria-label="Next track" title="Next">${playerIcon("next")}</button>
+        <button class="player-icon-button" type="button" data-player-repeat data-mode="off" aria-label="Repeat off" aria-pressed="false" title="Repeat off">${playerIcon("repeat")}<span class="repeat-one-badge" aria-hidden="true">1</span></button>
+      </div>
+      <div class="player-options">
+        <button class="player-stop-button" type="button" data-player-stop aria-label="Stop playback" disabled>${playerIcon("stop")}<span>Stop</span></button>
+        <label class="player-speed">${playerIcon("speed")}<span>Speed</span>
+          <select aria-label="Playback speed">
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <button class="player-queue-toggle" type="button" data-player-collapse aria-expanded="true" aria-controls="player-queue-list" aria-label="Collapse Up Next queue" title="Collapse queue">${playerIcon("down")}</button>`;
   list.before(player);
 
-  const currentLabel = player.querySelector(".player-current");
+  const queue = document.createElement("section");
+  queue.className = "player-queue";
+  queue.innerHTML = `
+    <div class="player-queue-heading">
+      <h3>Up next</h3>
+      <span data-player-queue-meta></span>
+    </div>`;
+  list.before(queue);
+  queue.append(list);
+  list.id = "player-queue-list";
+  list.classList.add("player-queue-list");
+
+  const currentTitle = player.querySelector(".player-current");
+  const artistLabel = player.querySelector(".player-artist");
+  const stateLabel = player.querySelector(".player-state");
+  const image = player.querySelector(".player-artwork-image");
+  const artworkFallback = player.querySelector(".player-artwork-fallback");
+  const likeButton = player.querySelector(".player-like-button");
   const previousButton = player.querySelector("[data-player-previous]");
   const toggleButton = player.querySelector("[data-player-toggle]");
+  const toggleLabel = player.querySelector("[data-player-toggle-label]");
   const nextButton = player.querySelector("[data-player-next]");
   const stopButton = player.querySelector("[data-player-stop]");
+  const shuffleButton = player.querySelector("[data-player-shuffle]");
+  const repeatButton = player.querySelector("[data-player-repeat]");
+  const collapseButton = player.querySelector("[data-player-collapse]");
+  const seekInput = player.querySelector("[data-player-seek]");
+  const elapsedLabel = player.querySelector("[data-player-elapsed]");
+  const durationLabel = player.querySelector("[data-player-duration]");
   const speedSelect = player.querySelector(".player-speed select");
+  const queueMeta = queue.querySelector("[data-player-queue-meta]");
   let activeAudio = null;
   let stoppedAudio = null;
+  let shuffleEnabled = false;
+  let repeatMode = "off";
+  let playbackOrder = getTracks().map(({ audio }) => audio);
+  queueMeta.textContent = `${playlist?.name || "Playlist"} · ${getTracks().length} ${getTracks().length === 1 ? "song" : "songs"}`;
 
-  const getActiveIndex = (tracks) =>
-    tracks.findIndex(({ audio }) => audio === activeAudio);
-  const setStatus = (state) => {
-    const activeTrack = getTracks().find(({ audio }) => audio === activeAudio);
-    currentLabel.textContent = activeTrack ? `${state}: ${activeTrack.title}` : state;
+  const refreshQueueOrder = () => {
+    const available = getTracks().map(({ audio }) => audio);
+    playbackOrder = playbackOrder.filter((audio) => available.includes(audio));
+    available.forEach((audio) => {
+      if (!playbackOrder.includes(audio)) playbackOrder.push(audio);
+    });
+  };
+  const getActiveIndex = () => playbackOrder.indexOf(activeAudio);
+  const getActiveTrack = () => getTracks().find(({ audio }) => audio === activeAudio);
+  const setStatus = (state) => { stateLabel.textContent = state; };
+  const updateNowPlaying = () => {
+    const track = getActiveTrack();
+    currentTitle.textContent = track ? track.title : "Choose a track to begin.";
+    artistLabel.textContent = track ? `From ${track.playlistName}` : (playlist?.name || "");
+    const artworkUrl = track?.artworkUrl || "";
+    image.hidden = !artworkUrl;
+    artworkFallback.hidden = Boolean(artworkUrl);
+    if (artworkUrl && image.src !== artworkUrl) image.src = artworkUrl;
+    const trackLikeButton = track?.row.querySelector(".track-like-button");
+    likeButton.dataset.trackLike = track ? track.row.dataset.id : "";
+    likeButton.dataset.trackTitle = track ? track.title : "";
+    likeButton.setAttribute("aria-pressed", trackLikeButton?.getAttribute("aria-pressed") || "false");
+    likeButton.setAttribute(
+      "aria-label",
+      `${trackLikeButton?.getAttribute("aria-pressed") === "true" ? "Unlike" : "Like"} ${track?.title || "current track"}`
+    );
+    likeButton.classList.toggle("is-liked", trackLikeButton?.getAttribute("aria-pressed") === "true");
+    likeButton.querySelector(".like-count").textContent =
+      trackLikeButton?.querySelector(".like-count").textContent || "0";
+  };
+  const updateProgress = () => {
+    const duration = activeAudio?.duration;
+    const hasDuration = Number.isFinite(duration) && duration > 0;
+    elapsedLabel.textContent = formatPlaybackTime(activeAudio?.currentTime || 0);
+    durationLabel.textContent = formatPlaybackTime(duration);
+    seekInput.value = hasDuration
+      ? String(Math.round((activeAudio.currentTime / duration) * Number(seekInput.max)))
+      : "0";
+    seekInput.disabled = !activeAudio || !hasDuration;
+  };
+  const updateTrackButtons = () => {
+    getTracks().forEach(({ audio, row }) => {
+      const isActive = audio === activeAudio;
+      const isPlaying = isActive && !audio.paused;
+      row.classList.toggle("is-current", isActive);
+      row.querySelector("[data-track-play]").innerHTML = playerIcon(isPlaying ? "pause" : "play");
+      row.querySelector("[data-track-play]").setAttribute(
+        "aria-label",
+        `${isPlaying ? "Pause" : "Play"} ${row.querySelector(".track-title").textContent}`
+      );
+    });
   };
   const updateControls = () => {
-    const tracks = getTracks();
-    const activeIndex = getActiveIndex(tracks);
-    previousButton.disabled = activeIndex < 0
-      || (activeIndex === 0 && activeAudio.currentTime <= 3);
-    nextButton.disabled = !tracks.length || activeIndex === tracks.length - 1;
-    stopButton.disabled = !activeAudio;
-    toggleButton.textContent = activeAudio && !activeAudio.paused ? "Pause" : "Play";
-    toggleButton.setAttribute(
-      "aria-label",
-      activeAudio && !activeAudio.paused ? "Pause playback" : "Play track"
-    );
+    refreshQueueOrder();
+    const activeIndex = getActiveIndex();
+    const hasActive = Boolean(activeAudio);
+    previousButton.disabled = !hasActive
+      || (activeIndex <= 0 && activeAudio.currentTime <= 3 && repeatMode !== "all");
+    nextButton.disabled = !getTracks().length
+      || (hasActive && activeIndex === playbackOrder.length - 1 && repeatMode !== "all");
+    stopButton.disabled = !hasActive;
+    likeButton.disabled = !hasActive;
+    const isPlaying = hasActive && !activeAudio.paused;
+    toggleButton.innerHTML = `${playerIcon(isPlaying ? "pause" : "play")}<span class="visually-hidden" data-player-toggle-label>${isPlaying ? "Pause" : "Play"}</span>`;
+    toggleButton.setAttribute("aria-label", isPlaying ? "Pause playback" : "Play track");
+    toggleButton.title = isPlaying ? "Pause" : "Play";
+    updateNowPlaying();
+    updateProgress();
+    updateTrackButtons();
   };
   const handlePlayError = (error) => {
     setStatus("Unable to play");
@@ -355,7 +542,7 @@ function setupPlaylistPlayer(list, notice) {
   };
   const playActive = () => {
     if (!activeAudio) {
-      playTrack(0);
+      playTrackAt(0);
       return;
     }
     if (activeAudio.ended) activeAudio.currentTime = 0;
@@ -367,21 +554,28 @@ function setupPlaylistPlayer(list, notice) {
       handlePlayError(error);
     }
   };
-  const playTrack = (index) => {
-    const tracks = getTracks();
-    const selected = tracks[index];
-    if (!selected) return;
-    activeAudio = selected.audio;
-    tracks.forEach(({ audio }) => {
-      if (audio !== activeAudio) audio.pause();
+  const playTrack = (audio) => {
+    if (!getTracks().some((track) => track.audio === audio)) return;
+    activeAudio = audio;
+    getTracks().forEach(({ audio: otherAudio }) => {
+      if (otherAudio !== activeAudio) otherAudio.pause();
     });
     if (activeAudio.readyState > 0) activeAudio.currentTime = 0;
     setStatus("Playing");
     updateControls();
     playActive();
   };
+  const playTrackAt = (index) => {
+    if (index < 0 || index >= playbackOrder.length) return;
+    playTrack(playbackOrder[index]);
+  };
 
-  getTracks().forEach(({ audio }) => {
+  getTracks().forEach(({ audio, row }) => {
+    row.querySelector("[data-track-play]").addEventListener("click", () => {
+      if (!audio.paused && audio === activeAudio) audio.pause();
+      else if (audio === activeAudio) playActive();
+      else playTrack(audio);
+    });
     audio.addEventListener("play", () => {
       activeAudio = audio;
       stoppedAudio = null;
@@ -399,34 +593,45 @@ function setupPlaylistPlayer(list, notice) {
     });
     audio.addEventListener("ended", () => {
       if (audio !== activeAudio) return;
-      const tracks = getTracks();
-      const nextIndex = getActiveIndex(tracks) + 1;
-      if (nextIndex < tracks.length) playTrack(nextIndex);
+      if (repeatMode === "one") {
+        audio.currentTime = 0;
+        playActive();
+        return;
+      }
+      const nextIndex = getActiveIndex() + 1;
+      if (nextIndex < playbackOrder.length) playTrackAt(nextIndex);
+      else if (repeatMode === "all" && playbackOrder.length) playTrackAt(0);
       else {
         setStatus("Finished");
         updateControls();
       }
     });
-    audio.addEventListener("timeupdate", () => {
-      if (audio === activeAudio) updateControls();
+    ["timeupdate", "loadedmetadata", "durationchange", "seeked"].forEach((eventName) => {
+      audio.addEventListener(eventName, () => {
+        if (audio === activeAudio) updateControls();
+      });
     });
   });
 
   previousButton.addEventListener("click", () => {
-    const tracks = getTracks();
-    const index = getActiveIndex(tracks);
-    if (index < 0) return;
-    if (activeAudio.currentTime > 3) playTrack(index);
-    else playTrack(index - 1);
+    const index = getActiveIndex();
+    if (!activeAudio) return;
+    if (activeAudio.currentTime > 3) playTrack(activeAudio);
+    else if (index > 0) playTrackAt(index - 1);
+    else if (repeatMode === "all") playTrackAt(playbackOrder.length - 1);
   });
   toggleButton.addEventListener("click", () => {
     if (activeAudio && !activeAudio.paused) activeAudio.pause();
     else playActive();
   });
   nextButton.addEventListener("click", () => {
-    const tracks = getTracks();
-    const index = getActiveIndex(tracks);
-    playTrack(index < 0 ? 0 : index + 1);
+    if (!activeAudio) {
+      playTrackAt(0);
+      return;
+    }
+    const nextIndex = getActiveIndex() + 1;
+    if (nextIndex < playbackOrder.length) playTrackAt(nextIndex);
+    else if (repeatMode === "all") playTrackAt(0);
   });
   stopButton.addEventListener("click", () => {
     if (!activeAudio) return;
@@ -435,6 +640,56 @@ function setupPlaylistPlayer(list, notice) {
     activeAudio.currentTime = 0;
     setStatus("Stopped");
     updateControls();
+  });
+  shuffleButton.addEventListener("click", () => {
+    shuffleEnabled = !shuffleEnabled;
+    shuffleButton.setAttribute("aria-pressed", String(shuffleEnabled));
+    shuffleButton.setAttribute(
+      "aria-label",
+      `Turn shuffle ${shuffleEnabled ? "off" : "on"}`
+    );
+    shuffleButton.classList.toggle("is-active", shuffleEnabled);
+    const currentAudio = activeAudio;
+    const remaining = getTracks()
+      .map(({ audio }) => audio)
+      .filter((audio) => audio !== currentAudio);
+    if (shuffleEnabled) {
+      for (let index = remaining.length - 1; index > 0; index -= 1) {
+        const swapIndex = Math.floor(Math.random() * (index + 1));
+        [remaining[index], remaining[swapIndex]] = [remaining[swapIndex], remaining[index]];
+      }
+      playbackOrder = currentAudio ? [currentAudio, ...remaining] : remaining;
+    } else {
+      playbackOrder = getTracks().map(({ audio }) => audio);
+    }
+    updateControls();
+  });
+  repeatButton.addEventListener("click", () => {
+    repeatMode = repeatMode === "off" ? "all" : repeatMode === "all" ? "one" : "off";
+    repeatButton.dataset.mode = repeatMode;
+    repeatButton.setAttribute("aria-label", `Repeat ${repeatMode}`);
+    repeatButton.setAttribute("aria-pressed", String(repeatMode !== "off"));
+    repeatButton.title = `Repeat ${repeatMode}`;
+    repeatButton.classList.toggle("is-active", repeatMode !== "off");
+    updateControls();
+  });
+  likeButton.addEventListener("click", () => toggleTrackLike(likeButton, notice));
+  seekInput.addEventListener("input", () => {
+    if (!activeAudio || !Number.isFinite(activeAudio.duration)) return;
+    activeAudio.currentTime = (Number(seekInput.value) / Number(seekInput.max))
+      * activeAudio.duration;
+    updateProgress();
+  });
+  collapseButton.addEventListener("click", () => {
+    const isExpanded = collapseButton.getAttribute("aria-expanded") === "true";
+    collapseButton.setAttribute("aria-expanded", String(!isExpanded));
+    collapseButton.setAttribute(
+      "aria-label",
+      `${isExpanded ? "Expand" : "Collapse"} Up Next queue`
+    );
+    collapseButton.title = `${isExpanded ? "Expand" : "Collapse"} queue`;
+    collapseButton.innerHTML = playerIcon(isExpanded ? "up" : "down");
+    queue.classList.toggle("is-collapsed", isExpanded);
   });
   speedSelect.addEventListener("change", () => {
     const playbackRate = Number(speedSelect.value);
@@ -534,7 +789,7 @@ async function loadDetail(id) {
 
     const list = document.createElement("ol");
     list.className = "track-list";
-    tracks.forEach((track, index) => list.append(makeTrackRow(track, index, isOwner)));
+    tracks.forEach((track) => list.append(makeTrackRow(track, isOwner)));
     if (!tracks.length) {
       const empty = document.createElement("li");
       empty.className = "empty-state";
@@ -548,7 +803,7 @@ async function loadDetail(id) {
     notice.className = "notice";
     notice.setAttribute("role", "status");
     elements.detailContent.append(notice);
-    setupPlaylistPlayer(list, notice);
+    setupPlaylistPlayer(list, notice, playlist);
 
     if (isOwner) {
       const form = document.createElement("form");
@@ -699,7 +954,7 @@ async function loadMostPlayed(page = 1) {
     }
     result.results.forEach((track, index) => {
       elements.mostPlayedList.append(
-        makeTrackRow(track, (page - 1) * 10 + index, false)
+        makeTrackRow(track, false)
       );
     });
     setupPlaylistPlayer(elements.mostPlayedList, elements.mostPlayedMessage);

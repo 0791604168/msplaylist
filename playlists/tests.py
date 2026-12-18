@@ -9,7 +9,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from django.contrib.auth.hashers import make_password
 
-from .models import AppUser, Playlist, PlaylistFollow, Track, TrackPlay
+from .models import AppUser, Playlist, PlaylistFollow, Track, TrackLike, TrackPlay
 
 
 def image_upload(name):
@@ -113,6 +113,57 @@ class PlaylistAPITests(APITestCase):
         self.assertEqual(unfollow_response.status_code, 204)
         self.assertFalse(updated_response.data["is_following"])
         self.assertEqual(updated_response.data["follower_count"], 0)
+
+    def test_track_like_is_idempotent_and_updates_personalized_state(self):
+        track = Track.objects.create(
+            playlist=self.playlist,
+            title="Liked track",
+            url="https://cdn.example.com/liked.mp3",
+            position=0,
+        )
+        self.client.force_authenticate(user=self.other)
+
+        first_like = self.client.post(f"/api/tracks/{track.id}/like/")
+        duplicate_like = self.client.post(f"/api/tracks/{track.id}/like/")
+        track_response = self.client.get(f"/api/playlists/{self.playlist.id}/tracks/")
+        self.client.force_authenticate(user=self.owner)
+        other_user_tracks = self.client.get(
+            f"/api/playlists/{self.playlist.id}/tracks/"
+        )
+        self.client.force_authenticate(user=self.other)
+        unlike = self.client.delete(f"/api/tracks/{track.id}/like/")
+        after_unlike = self.client.get(f"/api/playlists/{self.playlist.id}/tracks/")
+
+        self.assertEqual(first_like.status_code, 201)
+        self.assertEqual(first_like.data, {"like_count": 1, "is_liked": True})
+        self.assertEqual(duplicate_like.status_code, 200)
+        self.assertEqual(duplicate_like.data, {"like_count": 1, "is_liked": True})
+        self.assertEqual(track_response.data[0]["like_count"], 1)
+        self.assertTrue(track_response.data[0]["is_liked"])
+        self.assertEqual(other_user_tracks.data[0]["like_count"], 1)
+        self.assertFalse(other_user_tracks.data[0]["is_liked"])
+        self.assertEqual(unlike.status_code, 200)
+        self.assertEqual(unlike.data, {"like_count": 0, "is_liked": False})
+        self.assertEqual(after_unlike.data[0]["like_count"], 0)
+        self.assertFalse(after_unlike.data[0]["is_liked"])
+        self.assertFalse(TrackLike.objects.filter(track=track).exists())
+
+    def test_track_like_cannot_access_another_users_private_track(self):
+        private_playlist = Playlist.objects.create(
+            name="Private", is_public=False, owner_id=self.owner_id
+        )
+        track = Track.objects.create(
+            playlist=private_playlist,
+            title="Private track",
+            url="https://cdn.example.com/private.mp3",
+            position=0,
+        )
+        self.client.force_authenticate(user=self.other)
+
+        response = self.client.post(f"/api/tracks/{track.id}/like/")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(TrackLike.objects.filter(track=track).exists())
 
     def test_create_rejects_missing_playlist_name(self):
         response = self.client.post(

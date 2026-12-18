@@ -9,7 +9,7 @@ A playlist-sharing app with a static HTML/CSS/JavaScript frontend, a Django REST
 - Playlist artwork, audio uploads and external track links, and account avatars stored in private Supabase Storage with access-checked signed URLs.
 - Playlist and track create/read/update/delete API operations, zero-based track positions, and drag-to-reorder.
 - Search playlists and tracks, follow/unfollow mixes, and browse a paginated most-followed list.
-- Play uploaded and direct audio links in the app with previous/next, pause/stop, and speed controls; embed supported Audiomack tracks and rank in-app plays after 30 seconds of actual playback.
+- Play uploaded and direct audio links in the app with seeking, shuffle, repeat, previous/next, pause/stop, and speed controls; signed-in users can like tracks; embed supported Audiomack tracks and rank in-app plays after 30 seconds of actual playback.
 - Django role checks, ownership checks, request validation, and PostgreSQL row-level security.
 - API tests cover registration, login, signed-token authentication, private visibility, role rejection, invalid input, and reorder behavior.
 
@@ -104,6 +104,7 @@ The reorder request must include every track UUID in the playlist exactly once. 
 | PATCH | `/api/playlists/{id}/tracks/reorder/` | Set order with `{"track_ids":["uuid", "..."]}` |
 | PATCH, DELETE | `/api/tracks/{id}/` | Update or remove an owned track |
 | POST | `/api/tracks/{id}/play/` | Record an authenticated play after 30 seconds of in-app audio playback |
+| POST, DELETE | `/api/tracks/{id}/like/` | Like or unlike a visible track |
 | POST, DELETE | `/api/playlists/{id}/follow/` | Follow or unfollow a public playlist |
 | GET | `/api/analytics/most-followed/` | Paginated most-followed visible playlists |
 | GET | `/api/analytics/most-played/` | Paginated most-played tracks in visible playlists |
@@ -117,7 +118,7 @@ Uploaded audio and direct links ending in a supported audio extension play with 
 
 ## PostgreSQL row-level security
 
-`python manage.py migrate` enables and forces RLS on the playlist, track, and follow tables in PostgreSQL. Django sets the verified JWT user's subject with transaction-local Postgres settings before API queries. SQLite skips RLS and is intended only for local tests.
+`python manage.py migrate` enables and forces RLS on the playlist, track, follow, play, and like tables in PostgreSQL. Django sets the verified JWT user's subject with transaction-local Postgres settings before API queries. SQLite skips RLS and is intended only for local tests.
 
 Use a dedicated PostgreSQL login for `DATABASE_URL` that does **not** have `BYPASSRLS`; keep it as the table owner so Django migrations can create/update tables. The migration forces RLS even for table owners. The API's ownership and visibility checks remain in place as a second boundary.
 

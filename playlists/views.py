@@ -10,7 +10,7 @@ from rest_framework.views import APIView
 
 from . import storage
 from .media import discard_uploaded_file, remove_replaced_file, upload_media_file
-from .models import AppUser, Playlist, PlaylistFollow, Track, TrackPlay
+from .models import AppUser, Playlist, PlaylistFollow, Track, TrackLike, TrackPlay
 from .pagination import PlaylistPagination
 from .permissions import IsPlaylistUser
 from .playback import can_count_track_play
@@ -22,18 +22,27 @@ from .serializers import (
     MostPlayedTrackSerializer,
     ReorderTracksSerializer,
     TrackPlayResponseSerializer,
+    TrackLikeResponseSerializer,
     TrackCreateSerializer,
     TrackSerializer,
 )
+
+
+def track_queryset_for_user(user):
+    return Track.objects.select_related("playlist").annotate(
+        play_count=Count("plays", distinct=True),
+        like_count=Count("likes", distinct=True),
+        is_liked=Exists(
+            TrackLike.objects.filter(track_id=OuterRef("pk"), user_id=user.id)
+        ),
+    )
 
 
 def playlist_queryset_for_user(user):
     return Playlist.objects.prefetch_related(
         Prefetch(
             "tracks",
-            queryset=Track.objects.annotate(play_count=Count("plays")).order_by(
-                "position"
-            ),
+            queryset=track_queryset_for_user(user).order_by("position"),
         )
     ).annotate(
         owner_avatar_path=Subquery(
@@ -253,7 +262,7 @@ class PlaylistTrackListCreateView(APIView):
         playlist = self.get_playlist(request, playlist_id)
         return Response(
             TrackSerializer(
-                playlist.tracks.all().annotate(play_count=Count("plays")),
+                playlist.tracks.all(),
                 many=True,
                 context={"include_media_urls": True},
             ).data
@@ -292,7 +301,7 @@ class PlaylistTrackListCreateView(APIView):
             raise
         return Response(
             TrackSerializer(
-                Track.objects.annotate(play_count=Count("plays")).get(pk=track.pk),
+                track_queryset_for_user(request.user).get(pk=track.pk),
                 context={"include_media_urls": True},
             ).data,
             status=status.HTTP_201_CREATED,
@@ -341,7 +350,7 @@ class TrackDetailView(APIView):
             remove_replaced_file(old_audio_path)
         return Response(
             TrackSerializer(
-                Track.objects.annotate(play_count=Count("plays")).get(pk=track.pk),
+                track_queryset_for_user(request.user).get(pk=track.pk),
                 context={"include_media_urls": True},
             ).data
         )
@@ -377,6 +386,51 @@ class TrackPlayView(APIView):
         TrackPlay.objects.create(track=track)
         play_count = TrackPlay.objects.filter(track_id=track.pk).count()
         return Response({"play_count": play_count})
+
+
+@extend_schema(
+    summary="Like or unlike a visible track",
+    request=None,
+    responses=TrackLikeResponseSerializer,
+)
+class TrackLikeView(APIView):
+    permission_classes = [IsPlaylistUser]
+    serializer_class = TrackLikeResponseSerializer
+
+    def get_track(self, request, track_id):
+        return get_object_or_404(
+            Track.objects.filter(
+                Q(playlist__is_public=True) | Q(playlist__owner_id=request.user.id)
+            ),
+            id=track_id,
+        )
+
+    def get_response(self, track, user_id, response_status=status.HTTP_200_OK):
+        return Response(
+            {
+                "like_count": TrackLike.objects.filter(track=track).count(),
+                "is_liked": TrackLike.objects.filter(
+                    track=track, user_id=user_id
+                ).exists(),
+            },
+            status=response_status,
+        )
+
+    def post(self, request, track_id):
+        track = self.get_track(request, track_id)
+        _, created = TrackLike.objects.get_or_create(
+            track=track, user_id=request.user.id
+        )
+        return self.get_response(
+            track,
+            request.user.id,
+            status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    def delete(self, request, track_id):
+        track = self.get_track(request, track_id)
+        TrackLike.objects.filter(track=track, user_id=request.user.id).delete()
+        return self.get_response(track, request.user.id)
 
 
 @extend_schema(
@@ -424,7 +478,9 @@ class ReorderTracksView(APIView):
                 track = track_by_id[track_id]
                 track.position = index
                 track.save(update_fields=["position"])
-        tracks = playlist.tracks.annotate(play_count=Count("plays"))
+        tracks = track_queryset_for_user(request.user).filter(
+            playlist_id=playlist.id
+        ).order_by("position")
         return Response(TrackSerializer(tracks, many=True).data)
 
 
@@ -486,8 +542,7 @@ class MostPlayedTracksView(generics.ListAPIView):
 
     def get_queryset(self):
         return (
-            Track.objects.select_related("playlist")
-            .annotate(play_count=Count("plays"))
+            track_queryset_for_user(self.request.user)
             .filter(play_count__gt=0)
             .filter(
                 Q(playlist__is_public=True)

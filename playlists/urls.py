@@ -10,6 +10,7 @@ from .views import (
     PlaylistTrackListCreateView,
     ReorderTracksView,
     TrackDetailView,
+    TrackLikeView,
     TrackPlayView,
 )
 from .auth_views import (
@@ -55,6 +56,11 @@ urlpatterns = [
         "tracks/<uuid:track_id>/play/",
         TrackPlayView.as_view(),
         name="track-play",
+    ),
+    path(
+        "tracks/<uuid:track_id>/like/",
+        TrackLikeView.as_view(),
+        name="track-like",
     ),
     path(
         "playlists/<uuid:playlist_id>/follow/",

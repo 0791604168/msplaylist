@@ -38,6 +38,11 @@ class TrackPlayResponseSerializer(serializers.Serializer):
     play_count = serializers.IntegerField()
 
 
+class TrackLikeResponseSerializer(serializers.Serializer):
+    like_count = serializers.IntegerField()
+    is_liked = serializers.BooleanField()
+
+
 class ArtworkUploadSerializer(serializers.Serializer):
     artwork_file = ImageUploadField()
 
@@ -52,6 +57,10 @@ class TrackSerializer(serializers.ModelSerializer):
     embed_url = serializers.SerializerMethodField()
     can_count_plays = serializers.SerializerMethodField()
     play_count = serializers.IntegerField(read_only=True, default=0)
+    like_count = serializers.IntegerField(read_only=True, default=0)
+    is_liked = serializers.BooleanField(read_only=True, default=False)
+    playlist_id = serializers.UUIDField(read_only=True)
+    playlist_name = serializers.CharField(source="playlist.name", read_only=True)
     audio_file = serializers.FileField(
         required=False,
         write_only=True,
@@ -75,6 +84,10 @@ class TrackSerializer(serializers.ModelSerializer):
             "embed_url",
             "can_count_plays",
             "play_count",
+            "like_count",
+            "is_liked",
+            "playlist_id",
+            "playlist_name",
             "audio_file",
             "position",
         ]
@@ -200,8 +213,4 @@ class TrackCreateSerializer(serializers.ModelSerializer):
 
 
 class MostPlayedTrackSerializer(TrackSerializer):
-    playlist_id = serializers.UUIDField(read_only=True)
-    playlist_name = serializers.CharField(source="playlist.name", read_only=True)
-
-    class Meta(TrackSerializer.Meta):
-        fields = TrackSerializer.Meta.fields + ["playlist_id", "playlist_name"]
+    pass

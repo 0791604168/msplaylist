@@ -56,6 +56,22 @@ class TrackPlay(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class TrackLike(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    track = models.ForeignKey(
+        Track, related_name="likes", on_delete=models.CASCADE
+    )
+    user_id = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["track", "user_id"], name="unique_track_liker"
+            )
+        ]
+
+
 class PlaylistFollow(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     playlist = models.ForeignKey(
