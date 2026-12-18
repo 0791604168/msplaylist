@@ -24,6 +24,23 @@ class StorageNotConfigured(APIException):
     default_code = "storage_not_configured"
 
 
+def _storage_error_detail(error):
+    try:
+        payload = json.loads(error.read(4096))
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    details = []
+    for key in ("error", "message"):
+        value = payload.get(key)
+        if isinstance(value, str):
+            detail = " ".join(value.split())[:160]
+            if detail and detail not in details:
+                details.append(detail)
+    return ": ".join(details)
+
+
 def _storage_config():
     base_url = getattr(settings, "SUPABASE_URL", "").rstrip("/")
     service_key = getattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "")
@@ -53,7 +70,16 @@ def _request(method, path, body=None, content_type="application/json"):
         with urlopen(request, timeout=15) as response:
             response_body = response.read()
     except HTTPError as error:
-        logger.error("Supabase Storage returned HTTP %s for %s.", error.code, method)
+        detail = _storage_error_detail(error)
+        if detail:
+            logger.error(
+                "Supabase Storage returned HTTP %s for %s: %s.",
+                error.code,
+                method,
+                detail,
+            )
+        else:
+            logger.error("Supabase Storage returned HTTP %s for %s.", error.code, method)
         raise StorageUnavailable() from error
     except (URLError, TimeoutError, OSError) as error:
         logger.error(

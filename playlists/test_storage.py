@@ -1,4 +1,6 @@
 import json
+from io import BytesIO
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, override_settings
@@ -44,6 +46,35 @@ class SupabaseStorageTests(SimpleTestCase):
     def test_storage_operations_fail_explicitly_when_not_configured(self):
         with self.assertRaises(storage.StorageNotConfigured):
             storage.create_signed_url("artwork/user/cover.png")
+
+    @override_settings(
+        SUPABASE_URL="https://project.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY="server-only-key",
+        SUPABASE_STORAGE_BUCKET="playlist-media",
+    )
+    @patch("playlists.storage.logger")
+    @patch("playlists.storage.urlopen")
+    def test_storage_http_errors_log_safe_provider_details(self, urlopen, logger):
+        urlopen.side_effect = HTTPError(
+            "https://project.supabase.co/storage/v1/object/playlist-media/audio/test.mp3",
+            404,
+            "Not Found",
+            None,
+            BytesIO(b'{"error":"Bucket not found","message":"Bucket not found"}'),
+        )
+        uploaded_file = SimpleUploadedFile(
+            "track.mp3", b"sample audio", content_type="audio/mpeg"
+        )
+
+        with self.assertRaises(storage.StorageUnavailable):
+            storage.upload_file("audio/user/track.mp3", uploaded_file)
+
+        logger.error.assert_called_once_with(
+            "Supabase Storage returned HTTP %s for %s: %s.",
+            404,
+            "POST",
+            "Bucket not found",
+        )
 
     @override_settings(
         SUPABASE_URL="https://project.supabase.co",
