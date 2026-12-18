@@ -6,6 +6,7 @@ let accessToken = localStorage.getItem(tokenStorageKey);
 const elements = {
   authPanel: document.querySelector("#auth-panel"),
   appPanel: document.querySelector("#app-panel"),
+  hero: document.querySelector(".hero"),
   navigation: document.querySelector("#main-navigation"),
   accountAvatar: document.querySelector("#account-avatar"),
   accountLabel: document.querySelector("#account-label"),
@@ -726,9 +727,14 @@ async function loadMostPlayed(page = 1) {
 function renderRoute() {
   document.querySelectorAll(".track-audio").forEach((audio) => audio.pause());
   const route = location.hash.slice(1) || "home";
+  elements.hero.hidden = route !== "home";
   elements.navigation.querySelectorAll("a").forEach((link) => {
-    if (link.hash === `#${route}`) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+    if (
+      link.hash === `#${route}`
+      || (route.startsWith("playlist/") && link.hash === "#home")
+    ) {
+      link.setAttribute("aria-current", "page");
+    } else link.removeAttribute("aria-current");
   });
   elements.homeView.hidden = route !== "home";
   elements.detailView.hidden = !route.startsWith("playlist/");
@@ -742,6 +748,7 @@ function renderRoute() {
 
 function setAuthenticated(user) {
   currentUser = user;
+  elements.accountLabel.hidden = !user;
   if (!user) {
     isSignup = false;
     elements.authForm.reset();
@@ -767,7 +774,7 @@ function setAuthenticated(user) {
   }
   elements.avatarUploadLabel.hidden = !user;
   elements.removeAvatar.hidden = !user?.avatar_url;
-  elements.accountLabel.textContent = user?.email || "Signed out";
+  elements.accountLabel.textContent = user?.email || "";
   if (user) renderRoute();
 }
 
